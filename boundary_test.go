@@ -34,6 +34,13 @@ var allowedDeps = map[string][]string{
 	"golang.org/x/sync/": {},
 }
 
+// allowedTestDeps may only be imported from _test.go files. Production code
+// importing one of these fails the check.
+var allowedTestDeps = map[string][]string{
+	// JSON Schema validation of golden fixtures (draft 2020-12).
+	"github.com/santhosh-tekuri/jsonschema/v6/": {},
+}
+
 // thisFile is excluded from the name scan because it lists the names.
 const thisFile = "boundary_test.go"
 
@@ -75,9 +82,9 @@ func TestNoForbiddenNamesInSource(t *testing.T) {
 func TestImportsStayWithinBoundary(t *testing.T) {
 	std := stdPackages(t)
 
-	// One line per package: "<pkg> <import> <import> ...", including test imports.
+	// One line per package: "<pkg> <imports...> | <test imports...>".
 	out := goList(t, "-f",
-		`{{.ImportPath}}{{range .Imports}} {{.}}{{end}}{{range .TestImports}} {{.}}{{end}}{{range .XTestImports}} {{.}}{{end}}`,
+		`{{.ImportPath}}{{range .Imports}} {{.}}{{end}} |{{range .TestImports}} {{.}}{{end}}{{range .XTestImports}} {{.}}{{end}}`,
 		"./...")
 
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
@@ -85,8 +92,12 @@ func TestImportsStayWithinBoundary(t *testing.T) {
 		if len(fields) == 0 {
 			continue
 		}
-		pkg, imports := fields[0], fields[1:]
-		for _, imp := range imports {
+		pkg, testOnly := fields[0], false
+		for _, imp := range fields[1:] {
+			if imp == "|" {
+				testOnly = true
+				continue
+			}
 			for _, name := range forbiddenNames {
 				if strings.Contains(strings.ToLower(imp), name) {
 					t.Errorf("%s imports %s: host products must never be imported", pkg, imp)
@@ -95,15 +106,20 @@ func TestImportsStayWithinBoundary(t *testing.T) {
 			if std[imp] || imp == modulePath || strings.HasPrefix(imp, modulePath+"/") {
 				continue
 			}
-			if !depAllowed(pkg, imp) {
-				t.Errorf("%s imports %s, which is not in allowedDeps (boundary_test.go); add it deliberately or drop it", pkg, imp)
+			if depAllowed(allowedDeps, pkg, imp) || (testOnly && depAllowed(allowedTestDeps, pkg, imp)) {
+				continue
 			}
+			where := "allowedDeps"
+			if testOnly {
+				where = "allowedDeps or allowedTestDeps"
+			}
+			t.Errorf("%s imports %s, which is not in %s (boundary_test.go); add it deliberately or drop it", pkg, imp, where)
 		}
 	}
 }
 
-func depAllowed(pkg, imp string) bool {
-	for prefix, importers := range allowedDeps {
+func depAllowed(rules map[string][]string, pkg, imp string) bool {
+	for prefix, importers := range rules {
 		if imp != strings.TrimSuffix(prefix, "/") && !strings.HasPrefix(imp, prefix) {
 			continue
 		}
@@ -120,9 +136,7 @@ func depAllowed(pkg, imp string) bool {
 }
 
 func TestDepAllowed(t *testing.T) {
-	saved := allowedDeps
-	t.Cleanup(func() { allowedDeps = saved })
-	allowedDeps = map[string][]string{
+	rules := map[string][]string{
 		"golang.org/x/sync/":                      {},
 		"github.com/modelcontextprotocol/go-sdk/": {modulePath + "/tools/mcp"},
 	}
@@ -139,7 +153,7 @@ func TestDepAllowed(t *testing.T) {
 		{modulePath, "golang.org/x/syncx", false},
 	}
 	for _, c := range cases {
-		if got := depAllowed(c.pkg, c.imp); got != c.want {
+		if got := depAllowed(rules, c.pkg, c.imp); got != c.want {
 			t.Errorf("depAllowed(%q, %q) = %v, want %v", c.pkg, c.imp, got, c.want)
 		}
 	}

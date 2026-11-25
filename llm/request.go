@@ -1,0 +1,129 @@
+package llm
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+)
+
+// Client sends one request to a model and returns its complete reply.
+// Implementations must be safe for concurrent use and must not keep state
+// between calls (all per-call state is in Request).
+type Client interface {
+	Chat(ctx context.Context, req Request) (Response, error)
+}
+
+// Tool describes a tool to the model.
+type Tool struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	// InputSchema is a JSON Schema object for the arguments. Adapters may
+	// rewrite it for providers that reject some keywords.
+	InputSchema json.RawMessage `json:"input_schema"`
+}
+
+// Request is one call to a model.
+type Request struct {
+	Model    string    `json:"model"`
+	System   string    `json:"system,omitempty"`
+	Messages []Message `json:"messages"`
+	Tools    []Tool    `json:"tools,omitempty"`
+	// MaxTokens caps output tokens. Zero means the adapter's default.
+	MaxTokens int `json:"max_tokens,omitempty"`
+	// Temperature is nil to use the provider default.
+	Temperature *float64 `json:"temperature,omitempty"`
+}
+
+// StopReason says why the model stopped.
+type StopReason string
+
+const (
+	StopEndTurn   StopReason = "end_turn"   // finished its reply
+	StopToolUse   StopReason = "tool_use"   // wants tool results
+	StopMaxTokens StopReason = "max_tokens" // output cap reached; reply is truncated
+	StopRefusal   StopReason = "refusal"    // declined, or blocked by provider safety filters
+	StopOther     StopReason = "other"      // anything else the provider reported
+)
+
+// Usage counts tokens for one call. Counts the provider doesn't report are 0.
+type Usage struct {
+	// InputTokens excludes cache reads and writes.
+	InputTokens      int `json:"input_tokens"`
+	OutputTokens     int `json:"output_tokens"`
+	CacheReadTokens  int `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int `json:"cache_write_tokens,omitempty"`
+	// ThinkingTokens is the part of OutputTokens spent on reasoning, when the
+	// provider reports it.
+	ThinkingTokens int `json:"thinking_tokens,omitempty"`
+}
+
+// Add returns the sum of two usages.
+func (u Usage) Add(o Usage) Usage {
+	return Usage{
+		InputTokens:      u.InputTokens + o.InputTokens,
+		OutputTokens:     u.OutputTokens + o.OutputTokens,
+		CacheReadTokens:  u.CacheReadTokens + o.CacheReadTokens,
+		CacheWriteTokens: u.CacheWriteTokens + o.CacheWriteTokens,
+		ThinkingTokens:   u.ThinkingTokens + o.ThinkingTokens,
+	}
+}
+
+// Response is a model's complete reply.
+type Response struct {
+	// Message is always RoleAssistant.
+	Message    Message    `json:"message"`
+	StopReason StopReason `json:"stop_reason"`
+	Usage      Usage      `json:"usage"`
+	// Model is the model that actually answered, which can differ from the
+	// requested alias.
+	Model string `json:"model"`
+}
+
+// Validate checks a request before it is sent. It catches harness bugs early,
+// with a clear message, instead of an opaque provider 400.
+func (r Request) Validate() error {
+	if r.Model == "" {
+		return fmt.Errorf("request has no model")
+	}
+	if len(r.Messages) == 0 {
+		return fmt.Errorf("request has no messages")
+	}
+	if r.MaxTokens < 0 {
+		return fmt.Errorf("max_tokens must not be negative")
+	}
+	seen := make(map[string]bool, len(r.Tools))
+	for _, t := range r.Tools {
+		if t.Name == "" {
+			return fmt.Errorf("tool with empty name")
+		}
+		if seen[t.Name] {
+			return fmt.Errorf("duplicate tool %q", t.Name)
+		}
+		seen[t.Name] = true
+		if !isJSONObject(t.InputSchema) {
+			return fmt.Errorf("tool %q input_schema must be a JSON object", t.Name)
+		}
+	}
+
+	// Every tool result must answer a call made earlier in the conversation.
+	calls := make(map[string]bool)
+	for i, m := range r.Messages {
+		if err := m.Validate(); err != nil {
+			return fmt.Errorf("message %d: %w", i, err)
+		}
+		for _, p := range m.Parts {
+			switch p.Type {
+			case PartToolCall:
+				calls[p.ToolCall.ID] = true
+			case PartToolResult:
+				if !calls[p.ToolResult.CallID] {
+					return fmt.Errorf("message %d: tool result for unknown call %q", i, p.ToolResult.CallID)
+				}
+			}
+		}
+	}
+	if r.Messages[0].Role != RoleUser {
+		return fmt.Errorf("first message must be from the user, got %s", r.Messages[0].Role)
+	}
+	return nil
+}
