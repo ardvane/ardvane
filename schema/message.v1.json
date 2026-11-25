@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/harnesscore/harnesscore/schema/message.v1.json",
+  "title": "Message",
+  "description": "One conversation turn in harnesscore's provider-neutral format (Go: llm.Message). Unknown fields must be ignored by readers.",
+  "type": "object",
+  "required": ["role", "parts"],
+  "properties": {
+    "role": { "enum": ["user", "assistant", "tool"] },
+    "parts": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/part" }
+    }
+  },
+  "$defs": {
+    "part": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["text", "tool_call", "tool_result", "thinking"] }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "type": { "const": "text" },
+            "text": { "type": "string" }
+          },
+          "not": { "anyOf": [ { "required": ["tool_call"] }, { "required": ["tool_result"] }, { "required": ["thinking"] } ] }
+        },
+        {
+          "required": ["tool_call"],
+          "properties": {
+            "type": { "const": "tool_call" },
+            "tool_call": { "$ref": "#/$defs/tool_call" }
+          },
+          "not": { "anyOf": [ { "required": ["text"] }, { "required": ["tool_result"] }, { "required": ["thinking"] } ] }
+        },
+        {
+          "required": ["tool_result"],
+          "properties": {
+            "type": { "const": "tool_result" },
+            "tool_result": { "$ref": "#/$defs/tool_result" }
+          },
+          "not": { "anyOf": [ { "required": ["text"] }, { "required": ["tool_call"] }, { "required": ["thinking"] } ] }
+        },
+        {
+          "required": ["thinking"],
+          "properties": {
+            "type": { "const": "thinking" },
+            "thinking": { "$ref": "#/$defs/thinking" }
+          },
+          "not": { "anyOf": [ { "required": ["text"] }, { "required": ["tool_call"] }, { "required": ["tool_result"] } ] }
+        }
+      ]
+    },
+    "tool_call": {
+      "type": "object",
+      "required": ["id", "name", "arguments"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "arguments": { "type": "object", "description": "Untrusted model output; validate against the tool's input schema before use." },
+        "signature": { "type": "string", "description": "Opaque provider state; send back unchanged." }
+      }
+    },
+    "tool_result": {
+      "type": "object",
+      "required": ["call_id", "name", "content"],
+      "properties": {
+        "call_id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "content": { "type": "string" },
+        "is_error": { "type": "boolean" }
+      }
+    },
+    "thinking": {
+      "type": "object",
+      "properties": {
+        "text": { "type": "string" },
+        "signature": { "type": "string" },
+        "redacted": { "type": "boolean" }
+      }
+    }
+  }
+}

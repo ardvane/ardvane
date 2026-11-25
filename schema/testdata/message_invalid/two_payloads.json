@@ -1,0 +1,1 @@
+{"role":"assistant","parts":[{"type":"text","text":"hi","tool_call":{"id":"c","name":"t","arguments":{}}}]}
