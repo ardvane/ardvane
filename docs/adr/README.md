@@ -1,0 +1,34 @@
+# Architecture decision records
+
+One file per decision: `NNNN-short-title.md`, numbered in order, never renumbered. A superseded ADR stays in place with its status changed and a link to the one that replaces it.
+
+| ADR | Title | Status |
+|---|---|---|
+| [0001](0001-build-vs-reuse.md) | Build our own harness; borrow, don't depend | Accepted |
+
+## Template
+
+```markdown
+# NNNN. Title
+
+- **Status:** Proposed | Accepted | Superseded by NNNN
+- **Date:** YYYY-MM-DD
+
+## Context
+What problem, what forces, what we learned (link docs/learn notes and primary sources).
+
+## Options
+Each option with its real trade-offs.
+
+## Decision
+What we chose, stated plainly.
+
+## Consequences
+What gets easier, what gets harder, what we must now do.
+
+## Measurement
+Eval numbers before/after (capability ADRs), or "n/a" for process decisions.
+
+## Revisit when
+Concrete triggers that would reopen this decision.
+```

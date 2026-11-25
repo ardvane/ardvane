@@ -1,0 +1,172 @@
+package harnesscore
+
+// Boundary checks (principle 2 and 9 of the plan): harnesscore is a
+// standalone project. It never imports, vendors or names a host product, and
+// every third-party dependency is explicitly allowed, per package.
+//
+// These run as ordinary tests so `go test ./...` enforces them locally and in
+// CI.
+
+import (
+	"bufio"
+	"bytes"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const modulePath = "github.com/harnesscore/harnesscore"
+
+// forbiddenNames must never appear in Go source, go.mod or import paths.
+// Matching is case-insensitive. Documentation (Markdown) is not scanned.
+var forbiddenNames = []string{
+	"founderstack",
+}
+
+// allowedDeps lists every third-party import prefix the module may use, and
+// which of our packages may import it. An empty slice means "any package".
+// Adding an entry is a deliberate decision: keep core on the standard library
+// plus golang.org/x/sync, and confine heavier dependencies to sub-packages.
+var allowedDeps = map[string][]string{
+	"golang.org/x/sync/": {},
+}
+
+// thisFile is excluded from the name scan because it lists the names.
+const thisFile = "boundary_test.go"
+
+func TestNoForbiddenNamesInSource(t *testing.T) {
+	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "testdata", "node_modules":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if path == thisFile {
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") && d.Name() != "go.mod" {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		lower := bytes.ToLower(data)
+		for _, name := range forbiddenNames {
+			if bytes.Contains(lower, []byte(name)) {
+				t.Errorf("%s mentions %q: harnesscore must not reference a host product", path, name)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestImportsStayWithinBoundary(t *testing.T) {
+	std := stdPackages(t)
+
+	// One line per package: "<pkg> <import> <import> ...", including test imports.
+	out := goList(t, "-f",
+		`{{.ImportPath}}{{range .Imports}} {{.}}{{end}}{{range .TestImports}} {{.}}{{end}}{{range .XTestImports}} {{.}}{{end}}`,
+		"./...")
+
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		pkg, imports := fields[0], fields[1:]
+		for _, imp := range imports {
+			for _, name := range forbiddenNames {
+				if strings.Contains(strings.ToLower(imp), name) {
+					t.Errorf("%s imports %s: host products must never be imported", pkg, imp)
+				}
+			}
+			if std[imp] || imp == modulePath || strings.HasPrefix(imp, modulePath+"/") {
+				continue
+			}
+			if !depAllowed(pkg, imp) {
+				t.Errorf("%s imports %s, which is not in allowedDeps (boundary_test.go); add it deliberately or drop it", pkg, imp)
+			}
+		}
+	}
+}
+
+func depAllowed(pkg, imp string) bool {
+	for prefix, importers := range allowedDeps {
+		if imp != strings.TrimSuffix(prefix, "/") && !strings.HasPrefix(imp, prefix) {
+			continue
+		}
+		if len(importers) == 0 {
+			return true
+		}
+		for _, allowed := range importers {
+			if pkg == allowed || strings.HasPrefix(pkg, allowed+"/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func TestDepAllowed(t *testing.T) {
+	saved := allowedDeps
+	t.Cleanup(func() { allowedDeps = saved })
+	allowedDeps = map[string][]string{
+		"golang.org/x/sync/":                      {},
+		"github.com/modelcontextprotocol/go-sdk/": {modulePath + "/tools/mcp"},
+	}
+	cases := []struct {
+		pkg, imp string
+		want     bool
+	}{
+		{modulePath, "golang.org/x/sync/errgroup", true},
+		{modulePath + "/tools/mcp", "github.com/modelcontextprotocol/go-sdk/mcp", true},
+		{modulePath + "/tools/mcp/inner", "github.com/modelcontextprotocol/go-sdk/mcp", true},
+		{modulePath + "/tools", "github.com/modelcontextprotocol/go-sdk/mcp", false},
+		{modulePath + "/tools/mcpx", "github.com/modelcontextprotocol/go-sdk/mcp", false},
+		{modulePath, "github.com/example/other", false},
+		{modulePath, "golang.org/x/syncx", false},
+	}
+	for _, c := range cases {
+		if got := depAllowed(c.pkg, c.imp); got != c.want {
+			t.Errorf("depAllowed(%q, %q) = %v, want %v", c.pkg, c.imp, got, c.want)
+		}
+	}
+}
+
+func stdPackages(t *testing.T) map[string]bool {
+	t.Helper()
+	std := map[string]bool{"C": true, "unsafe": true}
+	sc := bufio.NewScanner(strings.NewReader(goList(t, "std")))
+	for sc.Scan() {
+		std[sc.Text()] = true
+	}
+	return std
+}
+
+func goList(t *testing.T, args ...string) string {
+	t.Helper()
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatalf("go command not on PATH; the boundary import check needs it: %v", err)
+	}
+	cmd := exec.Command(goBin, append([]string{"list"}, args...)...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list %v: %v\n%s", args, err, stderr.String())
+	}
+	return string(out)
+}

@@ -1,0 +1,50 @@
+# harnesscore
+
+**A provider-agnostic agent harness in Go.** The model decides the next step. harnesscore owns everything else: the loop, the context, the tools, the limits, the sandbox and the approval gates.
+
+> **Status: pre-alpha, private.** Nothing here is usable yet. The API will change freely until v0.1.0, when the repository goes public.
+
+## What it is for
+
+Agent = model + harness. harnesscore aims to be a complete, modern harness that lets an agent act autonomously *with* guardrails:
+
+- **Any provider, one key to start.** Anthropic, OpenAI, Gemini, DeepSeek, Qwen, local models via Ollama, and cloud platforms (Bedrock, Vertex AI, Azure OpenAI). Export one API key and run.
+- **Safe by default.** Permissions where the most restrictive rule wins, approvals for risky actions, prompt-injection defences, secrets that never enter the model's context, and command execution only inside an OS-level sandbox. If something can't be done safely, it isn't done.
+- **Durable.** Every model and tool call is journaled, so a crashed run resumes without repeating side effects.
+- **Context and memory.** Token budgets, cache-friendly prompts, compaction, memory and retrieval.
+- **Measurable.** Record/replay evals and consistency metrics (pass^k). No capability counts as done without numbers.
+- **Usable from anywhere.** A Go library, a CLI, and (later) a server with Python and TypeScript SDKs.
+
+## Ways to use it (planned)
+
+| Way | For | How |
+|---|---|---|
+| Go library | Go projects | `go get github.com/harnesscore/harnesscore` |
+| CLI | people, scripts, CI | `harnesscore run "do X"` in any folder |
+| Server + SDKs | any language | `harnesscore serve` + `pip install harnesscore` / `npm install harnesscore` |
+
+## Design principles (short version)
+
+1. The harness owns the loop; the model owns judgement.
+2. Fail closed: unknown risk counts as destructive, no sandbox means no execution.
+3. Secrets stay out of model context.
+4. No product opinions in the core, and no global mutable state (safe for multi-tenant hosts).
+5. Every capability is opt-in, measurable and removable.
+6. Language-neutral contracts: versioned JSON Schemas in [`schema/`](schema/).
+
+Decisions are recorded as ADRs in [`docs/adr/`](docs/adr/), and what we learn while building each part goes in [`docs/learn/`](docs/learn/).
+
+## Development
+
+Requires Go 1.26+.
+
+```sh
+make tools   # one-time: staticcheck + govulncheck
+make check   # gofmt, vet, staticcheck, race tests (incl. boundary checks), govulncheck
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE) © 2026 The harnesscore Authors
