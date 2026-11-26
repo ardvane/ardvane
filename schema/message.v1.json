@@ -61,7 +61,8 @@
         "id": { "type": "string", "minLength": 1 },
         "name": { "type": "string", "minLength": 1 },
         "arguments": { "type": "object", "description": "Untrusted model output; validate against the tool's input schema before use." },
-        "signature": { "type": "string", "description": "Opaque provider state; send back unchanged." }
+        "signature": { "type": "string", "description": "Opaque provider state; send back unchanged." },
+        "raw_arguments": { "type": "string", "description": "The model's original arguments text when it was not a valid JSON object; arguments is then {} and the call must be answered with an error." }
       }
     },
     "tool_result": {

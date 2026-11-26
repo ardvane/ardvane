@@ -36,7 +36,7 @@ Decisions are recorded as ADRs in [`docs/adr/`](docs/adr/), and what we learn wh
 
 ## Development
 
-Requires Go 1.26+.
+Requires Go 1.27.4 or newer (the oldest Go with every known standard-library security fix). With the default `GOTOOLCHAIN=auto`, an older Go downloads it automatically.
 
 ```sh
 make tools   # one-time: staticcheck + govulncheck

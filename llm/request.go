@@ -30,7 +30,8 @@ type Request struct {
 	Tools    []Tool    `json:"tools,omitempty"`
 	// MaxTokens caps output tokens. Zero means the adapter's default.
 	MaxTokens int `json:"max_tokens,omitempty"`
-	// Temperature is nil to use the provider default.
+	// Temperature is nil to use the provider default. Many current models
+	// (newer Claude models, OpenAI reasoning models) reject any value.
 	Temperature *float64 `json:"temperature,omitempty"`
 }
 
@@ -114,6 +115,9 @@ func (r Request) Validate() error {
 		for _, p := range m.Parts {
 			switch p.Type {
 			case PartToolCall:
+				if calls[p.ToolCall.ID] {
+					return fmt.Errorf("message %d: duplicate tool call id %q", i, p.ToolCall.ID)
+				}
 				calls[p.ToolCall.ID] = true
 			case PartToolResult:
 				if !calls[p.ToolResult.CallID] {

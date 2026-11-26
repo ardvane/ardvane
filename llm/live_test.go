@@ -1,0 +1,261 @@
+//go:build live
+
+// Live tests call real provider APIs. They never run in CI. Run them locally:
+//
+//	GEMINI_API_KEY=... go test -tags=live -v -run Live ./llm/
+//
+// Each provider runs only if its key is set (Ollama: if it's running).
+// Prompts are synthetic, so free-tier keys are fine. Pick a model with
+// HARNESSCORE_<PROVIDER>_MODEL, otherwise one is chosen from the provider's
+// list and probed first.
+package llm_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/harnesscore/harnesscore/llm"
+	"github.com/harnesscore/harnesscore/llm/anthropic"
+	"github.com/harnesscore/harnesscore/llm/gemini"
+	"github.com/harnesscore/harnesscore/llm/openaicompat"
+)
+
+type liveProvider struct {
+	name     string
+	modelEnv string
+	prefs    []string
+	// newClient returns nil when the provider isn't available.
+	newClient func(key string) (llm.Client, error)
+	keyEnvs   []string
+	// bad returns a client with an invalid key, or nil to skip the auth check.
+	bad func() (llm.Client, error)
+}
+
+func providers() []liveProvider {
+	return []liveProvider{
+		{
+			name: "gemini", modelEnv: "HARNESSCORE_GEMINI_MODEL", keyEnvs: []string{"GEMINI_API_KEY", "GOOGLE_API_KEY"},
+			prefs:     []string{"gemini-flash-lite-latest", "flash-lite", "flash"},
+			newClient: func(k string) (llm.Client, error) { return gemini.New(k) },
+			bad:       func() (llm.Client, error) { return gemini.New("invalid-key-for-test") },
+		},
+		{
+			name: "anthropic", modelEnv: "HARNESSCORE_ANTHROPIC_MODEL", keyEnvs: []string{"ANTHROPIC_API_KEY"},
+			prefs:     []string{"haiku", "sonnet"},
+			newClient: func(k string) (llm.Client, error) { return anthropic.New(k) },
+			bad:       func() (llm.Client, error) { return anthropic.New("invalid-key-for-test") },
+		},
+		{
+			name: "openai", modelEnv: "HARNESSCORE_OPENAI_MODEL", keyEnvs: []string{"OPENAI_API_KEY"},
+			prefs:     []string{"mini"},
+			newClient: func(k string) (llm.Client, error) { return openaicompat.New(openaicompat.OpenAI(), k) },
+			bad:       func() (llm.Client, error) { return openaicompat.New(openaicompat.OpenAI(), "invalid-key-for-test") },
+		},
+		{
+			name: "deepseek", modelEnv: "HARNESSCORE_DEEPSEEK_MODEL", keyEnvs: []string{"DEEPSEEK_API_KEY"},
+			prefs:     []string{"deepseek-flash", "flash", "deepseek-chat"},
+			newClient: func(k string) (llm.Client, error) { return openaicompat.New(openaicompat.DeepSeek(), k) },
+			bad:       func() (llm.Client, error) { return openaicompat.New(openaicompat.DeepSeek(), "invalid-key-for-test") },
+		},
+		{
+			name: "qwen", modelEnv: "HARNESSCORE_QWEN_MODEL", keyEnvs: []string{"DASHSCOPE_API_KEY"},
+			prefs:     []string{"qwen-plus", "qwen-flash", "qwen"},
+			newClient: func(k string) (llm.Client, error) { return openaicompat.New(openaicompat.Qwen(), k) },
+			bad:       func() (llm.Client, error) { return openaicompat.New(openaicompat.Qwen(), "invalid-key-for-test") },
+		},
+		{
+			// Local only: ":cloud" models are never chosen (they send data off the machine).
+			name: "ollama", modelEnv: "HARNESSCORE_OLLAMA_MODEL",
+			// qwen2.5-coder is listed last: its Ollama template writes tool calls
+			// as plain text instead of real tool calls (seen 2026-11-25).
+			prefs: []string{"llama3.2:latest", "llama3", "qwen2.5-coder:7b"},
+			newClient: func(string) (llm.Client, error) {
+				resp, err := http.Get("http://localhost:11434/api/tags")
+				if err != nil {
+					return nil, nil
+				}
+				resp.Body.Close()
+				return openaicompat.New(openaicompat.Ollama(), "")
+			},
+		},
+	}
+}
+
+func (p liveProvider) client(t *testing.T) llm.Client {
+	t.Helper()
+	key := ""
+	for _, env := range p.keyEnvs {
+		if v := os.Getenv(env); v != "" {
+			key = v
+			break
+		}
+	}
+	if len(p.keyEnvs) > 0 && key == "" {
+		t.Skipf("%s not set", strings.Join(p.keyEnvs, " / "))
+	}
+	c, err := p.newClient(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c == nil {
+		t.Skipf("%s not available", p.name)
+	}
+	return c
+}
+
+// pickModel uses the env override, or lists models, picks by preference and
+// probes the pick (the 2026-11-15 lesson: a listed model is not a working one).
+func (p liveProvider) pickModel(t *testing.T, c llm.Client) string {
+	t.Helper()
+	ctx := context.Background()
+	if m := os.Getenv(p.modelEnv); m != "" {
+		if err := llm.ProbeModel(ctx, c, m, 60*time.Second); err != nil {
+			t.Fatalf("probe %s: %v", m, err)
+		}
+		return m
+	}
+	models, err := c.(llm.ModelLister).ListModels(ctx)
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if len(models) == 0 {
+		t.Fatal("ListModels returned nothing")
+	}
+	t.Logf("%s lists %d models", p.name, len(models))
+	var local []llm.ModelInfo
+	for _, m := range models {
+		if !strings.Contains(m.ID, ":cloud") {
+			local = append(local, m)
+		}
+	}
+	model, ok := llm.PreferredModel(local, p.prefs)
+	if !ok {
+		t.Fatalf("no model matches %v; set %s", p.prefs, p.modelEnv)
+	}
+	start := time.Now()
+	if err := llm.ProbeModel(ctx, c, model, 60*time.Second); err != nil {
+		t.Fatalf("probe %s: %v (set %s to choose another)", model, err, p.modelEnv)
+	}
+	t.Logf("picked %s, probe took %s", model, time.Since(start).Round(time.Millisecond))
+	return model
+}
+
+// The tool schema deliberately carries $schema and additionalProperties,
+// which Gemini rejects unless the adapter cleans them.
+var orderTool = llm.Tool{
+	Name:        "get_order_status",
+	Description: "Look up the shipping status of an order by its number.",
+	InputSchema: json.RawMessage(`{
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"type": "object",
+		"additionalProperties": false,
+		"properties": {"order_id": {"type": "integer", "description": "The order number"}},
+		"required": ["order_id"]
+	}`),
+}
+
+func TestLiveProviders(t *testing.T) {
+	for _, p := range providers() {
+		t.Run(p.name, func(t *testing.T) {
+			c := p.client(t)
+			model := p.pickModel(t, c)
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer cancel()
+
+			t.Run("plain reply", func(t *testing.T) {
+				resp, err := c.Chat(ctx, llm.Request{
+					Model:     model,
+					System:    "You answer in one short sentence.",
+					Messages:  []llm.Message{llm.UserText("What is the capital of France?")},
+					MaxTokens: 1024,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Logf("reply %q stop=%s usage=%+v model=%s", resp.Message.Text(), resp.StopReason, resp.Usage, resp.Model)
+				if !strings.Contains(strings.ToLower(resp.Message.Text()), "paris") {
+					t.Errorf("unexpected reply %q", resp.Message.Text())
+				}
+				if resp.Usage.InputTokens+resp.Usage.CacheReadTokens == 0 || resp.Usage.OutputTokens == 0 {
+					t.Errorf("usage not reported: %+v", resp.Usage)
+				}
+			})
+
+			// A full tool loop: call -> result -> final answer. The second
+			// request sends the first reply back unchanged, so signatures,
+			// thinking and call IDs must survive the round trip.
+			t.Run("tool loop", func(t *testing.T) {
+				req := llm.Request{
+					Model:     model,
+					System:    "Use the get_order_status tool to answer questions about orders. Never guess.",
+					Messages:  []llm.Message{llm.UserText("What is the status of order 42?")},
+					Tools:     []llm.Tool{orderTool},
+					MaxTokens: 2048,
+				}
+				first, err := c.Chat(ctx, req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				calls := first.Message.ToolCalls()
+				t.Logf("first: stop=%s calls=%+v text=%q", first.StopReason, calls, first.Message.Text())
+				if first.StopReason != llm.StopToolUse || len(calls) == 0 {
+					t.Fatalf("model did not call the tool (stop=%s)", first.StopReason)
+				}
+				call := calls[0]
+				if call.Name != "get_order_status" || call.RawArguments != "" {
+					t.Fatalf("bad call %+v", call)
+				}
+				var args struct {
+					OrderID json.Number `json:"order_id"`
+				}
+				if err := json.Unmarshal(call.Arguments, &args); err != nil || args.OrderID.String() != "42" {
+					t.Errorf("arguments %s, want order_id 42", call.Arguments)
+				}
+
+				req.Messages = append(req.Messages, first.Message)
+				var results []llm.Part
+				for _, c := range calls {
+					results = append(results, llm.ToolResultPart(llm.ToolResult{
+						CallID: c.ID, Name: c.Name, Content: `{"order_id":42,"status":"shipped","carrier":"Falcon Post"}`,
+					}))
+				}
+				req.Messages = append(req.Messages, llm.Message{Role: llm.RoleTool, Parts: results})
+				final, err := c.Chat(ctx, req)
+				if err != nil {
+					t.Fatalf("second turn failed (history not accepted back?): %v", err)
+				}
+				t.Logf("final: stop=%s text=%q", final.StopReason, final.Message.Text())
+				if !strings.Contains(strings.ToLower(final.Message.Text()), "shipped") {
+					t.Errorf("final answer ignores the tool result: %q", final.Message.Text())
+				}
+			})
+
+			t.Run("unknown model", func(t *testing.T) {
+				_, err := c.Chat(ctx, llm.Request{Model: "no-such-model-harnesscore-test", Messages: []llm.Message{llm.UserText("hi")}})
+				t.Logf("error: %v", err)
+				if k := llm.KindOf(err); k != llm.ErrModelNotFound && k != llm.ErrInvalidRequest {
+					t.Errorf("kind = %q, want model_not_found (or invalid_request)", k)
+				}
+			})
+
+			if p.bad != nil {
+				t.Run("invalid key", func(t *testing.T) {
+					bad, err := p.bad()
+					if err != nil {
+						t.Fatal(err)
+					}
+					_, err = bad.Chat(ctx, llm.Request{Model: model, Messages: []llm.Message{llm.UserText("hi")}})
+					t.Logf("error: %v", err)
+					if llm.KindOf(err) != llm.ErrAuth {
+						t.Errorf("kind = %q, want auth", llm.KindOf(err))
+					}
+				})
+			}
+		})
+	}
+}

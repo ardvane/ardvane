@@ -1,0 +1,445 @@
+// Package gemini is an llm.Client for the Gemini API (generateContent),
+// written on plain net/http.
+//
+// Gemini specifics handled here: the API key travels in the x-goog-api-key
+// header (never the URL); tool schemas are reduced to the subset Gemini
+// accepts; thought signatures are returned to the API unchanged during tool
+// loops.
+package gemini
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/harnesscore/harnesscore/llm"
+	"github.com/harnesscore/harnesscore/llm/internal/httpx"
+)
+
+const (
+	// DefaultBaseURL is the Gemini API endpoint, including the API version.
+	DefaultBaseURL = "https://generativelanguage.googleapis.com/v1beta"
+
+	providerName = "gemini"
+	// syntheticIDPrefix marks call IDs we made up because Gemini sent none;
+	// they are never sent back to the API.
+	syntheticIDPrefix = "gemini-call-"
+)
+
+// Client talks to the Gemini API. It is safe for concurrent use.
+type Client struct {
+	key     string
+	baseURL string
+	hc      *http.Client
+}
+
+var (
+	_ llm.Client      = (*Client)(nil)
+	_ llm.ModelLister = (*Client)(nil)
+)
+
+// Option configures a Client.
+type Option func(*Client)
+
+// WithBaseURL points the client at another endpoint (a proxy or a test server).
+func WithBaseURL(u string) Option { return func(c *Client) { c.baseURL = strings.TrimRight(u, "/") } }
+
+// WithHTTPClient sets the HTTP client. Use it for timeouts and transports.
+func WithHTTPClient(hc *http.Client) Option { return func(c *Client) { c.hc = hc } }
+
+// New returns a client. The key is only checked for presence: Gemini has
+// changed key formats before, so prefix checks would reject valid keys.
+func New(apiKey string, opts ...Option) (*Client, error) {
+	if strings.TrimSpace(apiKey) == "" {
+		return nil, errors.New("gemini: API key is empty")
+	}
+	c := &Client{key: apiKey, baseURL: DefaultBaseURL, hc: http.DefaultClient}
+	for _, o := range opts {
+		o(c)
+	}
+	return c, nil
+}
+
+func (c *Client) header() http.Header {
+	h := http.Header{}
+	h.Set("x-goog-api-key", c.key)
+	return h
+}
+
+// Chat sends one generateContent request.
+func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Response, error) {
+	if err := req.Validate(); err != nil {
+		return llm.Response{}, fmt.Errorf("gemini: %w", err)
+	}
+	body, err := encodeRequest(req)
+	if err != nil {
+		return llm.Response{}, err
+	}
+	model := strings.TrimPrefix(req.Model, "models/")
+	endpoint := c.baseURL + "/models/" + url.PathEscape(model) + ":generateContent"
+	resp, err := httpx.Do(ctx, c.hc, providerName, http.MethodPost, endpoint, c.header(), body)
+	if err != nil {
+		return llm.Response{}, err
+	}
+	if resp.Status != http.StatusOK {
+		return llm.Response{}, decodeError(resp)
+	}
+	var w wireResponse
+	if err := json.Unmarshal(resp.Body, &w); err != nil {
+		return llm.Response{}, &llm.Error{Provider: providerName, Kind: llm.ErrServer, Status: resp.Status,
+			Message: "malformed response: " + httpx.Snippet(resp.Body, 200), Err: err}
+	}
+	return decodeResponse(w, model)
+}
+
+// ListModels returns the models that support generateContent, following
+// pagination.
+func (c *Client) ListModels(ctx context.Context) ([]llm.ModelInfo, error) {
+	var models []llm.ModelInfo
+	token := ""
+	for page := 0; page < 100; page++ {
+		q := url.Values{"pageSize": {"1000"}}
+		if token != "" {
+			q.Set("pageToken", token)
+		}
+		resp, err := httpx.Do(ctx, c.hc, providerName, http.MethodGet, c.baseURL+"/models?"+q.Encode(), c.header(), nil)
+		if err != nil {
+			return nil, err
+		}
+		if resp.Status != http.StatusOK {
+			return nil, decodeError(resp)
+		}
+		var w struct {
+			Models []struct {
+				Name                       string   `json:"name"`
+				DisplayName                string   `json:"displayName"`
+				InputTokenLimit            int      `json:"inputTokenLimit"`
+				OutputTokenLimit           int      `json:"outputTokenLimit"`
+				SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
+			} `json:"models"`
+			NextPageToken string `json:"nextPageToken"`
+		}
+		if err := json.Unmarshal(resp.Body, &w); err != nil {
+			return nil, &llm.Error{Provider: providerName, Kind: llm.ErrServer, Message: "malformed model list", Err: err}
+		}
+		for _, m := range w.Models {
+			if !contains(m.SupportedGenerationMethods, "generateContent") {
+				continue
+			}
+			models = append(models, llm.ModelInfo{
+				ID:               strings.TrimPrefix(m.Name, "models/"),
+				DisplayName:      m.DisplayName,
+				InputTokenLimit:  m.InputTokenLimit,
+				OutputTokenLimit: m.OutputTokenLimit,
+			})
+		}
+		if w.NextPageToken == "" {
+			return models, nil
+		}
+		token = w.NextPageToken
+	}
+	return models, nil
+}
+
+// --- wire format ---
+
+type wireRequest struct {
+	Contents          []wireContent     `json:"contents"`
+	SystemInstruction *wireContent      `json:"systemInstruction,omitempty"`
+	Tools             []wireTool        `json:"tools,omitempty"`
+	GenerationConfig  *generationConfig `json:"generationConfig,omitempty"`
+}
+
+type wireContent struct {
+	Role  string     `json:"role,omitempty"`
+	Parts []wirePart `json:"parts"`
+}
+
+type wirePart struct {
+	// Text is a pointer so an empty text part that only carries a thought
+	// signature is still sent with "text": "".
+	Text             *string           `json:"text,omitempty"`
+	Thought          bool              `json:"thought,omitempty"`
+	ThoughtSignature string            `json:"thoughtSignature,omitempty"`
+	FunctionCall     *functionCall     `json:"functionCall,omitempty"`
+	FunctionResponse *functionResponse `json:"functionResponse,omitempty"`
+}
+
+type functionCall struct {
+	ID   string          `json:"id,omitempty"`
+	Name string          `json:"name"`
+	Args json.RawMessage `json:"args,omitempty"`
+}
+
+type functionResponse struct {
+	ID       string         `json:"id,omitempty"`
+	Name     string         `json:"name"`
+	Response map[string]any `json:"response"`
+}
+
+type wireTool struct {
+	FunctionDeclarations []functionDeclaration `json:"functionDeclarations"`
+}
+
+type functionDeclaration struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	Parameters  map[string]any `json:"parameters,omitempty"`
+}
+
+type generationConfig struct {
+	MaxOutputTokens int      `json:"maxOutputTokens,omitempty"`
+	Temperature     *float64 `json:"temperature,omitempty"`
+}
+
+type wireResponse struct {
+	Candidates []struct {
+		Content      wireContent `json:"content"`
+		FinishReason string      `json:"finishReason"`
+	} `json:"candidates"`
+	PromptFeedback struct {
+		BlockReason string `json:"blockReason"`
+	} `json:"promptFeedback"`
+	UsageMetadata struct {
+		PromptTokenCount        int `json:"promptTokenCount"`
+		CandidatesTokenCount    int `json:"candidatesTokenCount"`
+		CachedContentTokenCount int `json:"cachedContentTokenCount"`
+		ThoughtsTokenCount      int `json:"thoughtsTokenCount"`
+	} `json:"usageMetadata"`
+	ModelVersion string `json:"modelVersion"`
+}
+
+func encodeRequest(req llm.Request) (wireRequest, error) {
+	var w wireRequest
+	if req.System != "" {
+		w.SystemInstruction = &wireContent{Parts: []wirePart{{Text: ptr(req.System)}}}
+	}
+	if req.MaxTokens > 0 || req.Temperature != nil {
+		w.GenerationConfig = &generationConfig{MaxOutputTokens: req.MaxTokens, Temperature: req.Temperature}
+	}
+	if len(req.Tools) > 0 {
+		var decls []functionDeclaration
+		for _, t := range req.Tools {
+			params, err := SanitizeSchema(t.InputSchema)
+			if err != nil {
+				return w, fmt.Errorf("gemini: tool %q: %w", t.Name, err)
+			}
+			decls = append(decls, functionDeclaration{Name: t.Name, Description: t.Description, Parameters: params})
+		}
+		w.Tools = []wireTool{{FunctionDeclarations: decls}}
+	}
+
+	for _, m := range req.Messages {
+		role := "user" // tool results travel in user turns
+		if m.Role == llm.RoleAssistant {
+			role = "model"
+		}
+		parts := encodeParts(m.Parts)
+		if len(parts) == 0 {
+			continue
+		}
+		if n := len(w.Contents); n > 0 && w.Contents[n-1].Role == role {
+			w.Contents[n-1].Parts = append(w.Contents[n-1].Parts, parts...)
+			continue
+		}
+		w.Contents = append(w.Contents, wireContent{Role: role, Parts: parts})
+	}
+	return w, nil
+}
+
+func encodeParts(parts []llm.Part) []wirePart {
+	var out []wirePart
+	for _, p := range parts {
+		switch p.Type {
+		case llm.PartText:
+			if p.Text != "" {
+				out = append(out, wirePart{Text: ptr(p.Text)})
+			}
+		case llm.PartThinking:
+			t := p.Thinking
+			switch {
+			case t.Text != "":
+				out = append(out, wirePart{Text: ptr(t.Text), Thought: true, ThoughtSignature: t.Signature})
+			case t.Signature != "":
+				out = append(out, wirePart{Text: ptr(""), ThoughtSignature: t.Signature})
+			}
+		case llm.PartToolCall:
+			c := p.ToolCall
+			args := c.Arguments
+			if len(args) == 0 {
+				args = json.RawMessage(`{}`)
+			}
+			out = append(out, wirePart{
+				FunctionCall:     &functionCall{ID: realID(c.ID), Name: c.Name, Args: args},
+				ThoughtSignature: c.Signature, // required back on Gemini 3 tool loops
+			})
+		case llm.PartToolResult:
+			r := p.ToolResult
+			key := "content"
+			if r.IsError {
+				key = "error"
+			}
+			out = append(out, wirePart{FunctionResponse: &functionResponse{
+				ID: realID(r.CallID), Name: r.Name, Response: map[string]any{key: r.Content},
+			}})
+		}
+	}
+	return out
+}
+
+func realID(id string) string {
+	if strings.HasPrefix(id, syntheticIDPrefix) {
+		return ""
+	}
+	return id
+}
+
+func decodeResponse(w wireResponse, requested string) (llm.Response, error) {
+	resp := llm.Response{
+		Message: llm.Message{Role: llm.RoleAssistant},
+		Model:   w.ModelVersion,
+		Usage: llm.Usage{
+			InputTokens:     max(w.UsageMetadata.PromptTokenCount-w.UsageMetadata.CachedContentTokenCount, 0),
+			OutputTokens:    w.UsageMetadata.CandidatesTokenCount + w.UsageMetadata.ThoughtsTokenCount,
+			CacheReadTokens: w.UsageMetadata.CachedContentTokenCount,
+			ThinkingTokens:  w.UsageMetadata.ThoughtsTokenCount,
+		},
+	}
+	if resp.Model == "" {
+		resp.Model = requested
+	}
+	if len(w.Candidates) == 0 {
+		if w.PromptFeedback.BlockReason != "" {
+			resp.StopReason = llm.StopRefusal
+			return resp, nil
+		}
+		return llm.Response{}, &llm.Error{Provider: providerName, Kind: llm.ErrServer, Status: http.StatusOK, Message: "response has no candidates"}
+	}
+	cand := w.Candidates[0]
+	calls := 0
+	for _, p := range cand.Content.Parts {
+		switch {
+		case p.FunctionCall != nil:
+			id := p.FunctionCall.ID
+			if id == "" {
+				id = httpx.NewCallID(syntheticIDPrefix)
+			}
+			calls++
+			args := p.FunctionCall.Args
+			if len(args) == 0 || string(args) == "null" {
+				args = json.RawMessage(`{}`)
+			}
+			resp.Message.Parts = append(resp.Message.Parts, llm.ToolCallPart(llm.ToolCall{
+				ID: id, Name: p.FunctionCall.Name, Arguments: args, Signature: p.ThoughtSignature,
+			}))
+		case p.Thought:
+			resp.Message.Parts = append(resp.Message.Parts, llm.ThinkingPart(llm.Thinking{Text: deref(p.Text), Signature: p.ThoughtSignature}))
+		default:
+			// A signature on a non-thought part is kept as a signature-only
+			// thinking part so it can be returned with the history.
+			if p.ThoughtSignature != "" {
+				resp.Message.Parts = append(resp.Message.Parts, llm.ThinkingPart(llm.Thinking{Signature: p.ThoughtSignature, Redacted: true}))
+			}
+			if t := deref(p.Text); t != "" {
+				resp.Message.Parts = append(resp.Message.Parts, llm.TextPart(t))
+			}
+		}
+	}
+
+	switch cand.FinishReason {
+	case "STOP":
+		resp.StopReason = llm.StopEndTurn
+	case "MAX_TOKENS":
+		resp.StopReason = llm.StopMaxTokens
+	case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY":
+		resp.StopReason = llm.StopRefusal
+	default:
+		resp.StopReason = llm.StopOther
+	}
+	if calls > 0 && resp.StopReason == llm.StopEndTurn {
+		resp.StopReason = llm.StopToolUse // Gemini reports STOP with function calls
+	}
+	return resp, nil
+}
+
+func decodeError(resp httpx.Response) error {
+	e := &llm.Error{
+		Provider:   providerName,
+		Status:     resp.Status,
+		Kind:       httpx.KindForStatus(resp.Status),
+		RetryAfter: httpx.RetryAfter(resp.Header, time.Now()),
+	}
+	var w struct {
+		Error struct {
+			Message string `json:"message"`
+			Status  string `json:"status"`
+			Details []struct {
+				Type       string `json:"@type"`
+				Reason     string `json:"reason"`
+				RetryDelay string `json:"retryDelay"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(resp.Body, &w) != nil || (w.Error.Status == "" && w.Error.Message == "") {
+		e.Message = httpx.Snippet(resp.Body, 200)
+		return e
+	}
+	e.Message = w.Error.Message
+	msg := strings.ToLower(w.Error.Message)
+	switch w.Error.Status {
+	case "UNAUTHENTICATED", "PERMISSION_DENIED":
+		e.Kind = llm.ErrAuth
+	case "NOT_FOUND":
+		e.Kind = llm.ErrModelNotFound
+	case "RESOURCE_EXHAUSTED":
+		e.Kind = llm.ErrRateLimit
+	case "UNAVAILABLE":
+		e.Kind = llm.ErrOverloaded
+	case "DEADLINE_EXCEEDED":
+		e.Kind = llm.ErrTimeout
+	case "INTERNAL":
+		e.Kind = llm.ErrServer
+	case "INVALID_ARGUMENT", "FAILED_PRECONDITION":
+		e.Kind = llm.ErrInvalidRequest
+		if strings.Contains(msg, "token count") && strings.Contains(msg, "exceed") {
+			e.Kind = llm.ErrContextLength
+		}
+	}
+	if strings.Contains(msg, "no longer available") || strings.Contains(msg, "is not found for api version") {
+		e.Kind = llm.ErrModelNotFound
+	}
+	for _, d := range w.Error.Details {
+		if strings.HasPrefix(d.Reason, "API_KEY_") {
+			e.Kind = llm.ErrAuth
+		}
+		if d.RetryDelay != "" && e.RetryAfter == 0 {
+			if dur, err := time.ParseDuration(d.RetryDelay); err == nil {
+				e.RetryAfter = dur
+			}
+		}
+	}
+	return e
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+func ptr(s string) *string { return &s }
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}

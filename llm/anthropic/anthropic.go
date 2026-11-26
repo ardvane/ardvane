@@ -1,0 +1,354 @@
+// Package anthropic is an llm.Client for Anthropic's Messages API, written on
+// plain net/http.
+package anthropic
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/harnesscore/harnesscore/llm"
+	"github.com/harnesscore/harnesscore/llm/internal/httpx"
+)
+
+const (
+	// DefaultBaseURL is Anthropic's API endpoint.
+	DefaultBaseURL = "https://api.anthropic.com"
+	// APIVersion is the anthropic-version header this adapter speaks.
+	APIVersion = "2023-06-01"
+	// DefaultMaxTokens is used when a request sets no MaxTokens (the API
+	// requires a value).
+	DefaultMaxTokens = 4096
+
+	providerName = "anthropic"
+)
+
+// Client talks to the Messages API. It is safe for concurrent use.
+type Client struct {
+	key       string
+	baseURL   string
+	hc        *http.Client
+	maxTokens int
+}
+
+var (
+	_ llm.Client      = (*Client)(nil)
+	_ llm.ModelLister = (*Client)(nil)
+)
+
+// Option configures a Client.
+type Option func(*Client)
+
+// WithBaseURL points the client at another endpoint (a proxy or a test server).
+func WithBaseURL(u string) Option { return func(c *Client) { c.baseURL = strings.TrimRight(u, "/") } }
+
+// WithHTTPClient sets the HTTP client. Use it for timeouts and transports.
+func WithHTTPClient(hc *http.Client) Option { return func(c *Client) { c.hc = hc } }
+
+// WithDefaultMaxTokens sets the output cap used when a request has none.
+func WithDefaultMaxTokens(n int) Option { return func(c *Client) { c.maxTokens = n } }
+
+// New returns a client. The key is only checked for presence: key formats
+// change, so the first real call is the only reliable check.
+func New(apiKey string, opts ...Option) (*Client, error) {
+	if strings.TrimSpace(apiKey) == "" {
+		return nil, errors.New("anthropic: API key is empty")
+	}
+	c := &Client{key: apiKey, baseURL: DefaultBaseURL, hc: http.DefaultClient, maxTokens: DefaultMaxTokens}
+	for _, o := range opts {
+		o(c)
+	}
+	return c, nil
+}
+
+func (c *Client) header() http.Header {
+	h := http.Header{}
+	h.Set("x-api-key", c.key)
+	h.Set("anthropic-version", APIVersion)
+	return h
+}
+
+// Chat sends one Messages API request.
+func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Response, error) {
+	if err := req.Validate(); err != nil {
+		return llm.Response{}, fmt.Errorf("anthropic: %w", err)
+	}
+	body := encodeRequest(req, c.maxTokens)
+	resp, err := httpx.Do(ctx, c.hc, providerName, http.MethodPost, c.baseURL+"/v1/messages", c.header(), body)
+	if err != nil {
+		return llm.Response{}, err
+	}
+	if resp.Status != http.StatusOK {
+		return llm.Response{}, decodeError(resp)
+	}
+	var w wireResponse
+	if err := json.Unmarshal(resp.Body, &w); err != nil {
+		return llm.Response{}, &llm.Error{Provider: providerName, Kind: llm.ErrServer, Status: resp.Status,
+			Message: "malformed response: " + httpx.Snippet(resp.Body, 200), Err: err}
+	}
+	return decodeResponse(w), nil
+}
+
+// ListModels returns every model the key can use, following pagination.
+func (c *Client) ListModels(ctx context.Context) ([]llm.ModelInfo, error) {
+	var models []llm.ModelInfo
+	after := ""
+	for page := 0; page < 100; page++ {
+		q := url.Values{"limit": {"1000"}}
+		if after != "" {
+			q.Set("after_id", after)
+		}
+		resp, err := httpx.Do(ctx, c.hc, providerName, http.MethodGet, c.baseURL+"/v1/models?"+q.Encode(), c.header(), nil)
+		if err != nil {
+			return nil, err
+		}
+		if resp.Status != http.StatusOK {
+			return nil, decodeError(resp)
+		}
+		var w struct {
+			Data []struct {
+				ID          string `json:"id"`
+				DisplayName string `json:"display_name"`
+			} `json:"data"`
+			HasMore bool   `json:"has_more"`
+			LastID  string `json:"last_id"`
+		}
+		if err := json.Unmarshal(resp.Body, &w); err != nil {
+			return nil, &llm.Error{Provider: providerName, Kind: llm.ErrServer, Message: "malformed model list", Err: err}
+		}
+		for _, m := range w.Data {
+			models = append(models, llm.ModelInfo{ID: m.ID, DisplayName: m.DisplayName})
+		}
+		if !w.HasMore || w.LastID == "" {
+			return models, nil
+		}
+		after = w.LastID
+	}
+	return models, nil
+}
+
+// --- wire format ---
+
+type wireRequest struct {
+	Model       string        `json:"model"`
+	MaxTokens   int           `json:"max_tokens"`
+	System      string        `json:"system,omitempty"`
+	Messages    []wireMessage `json:"messages"`
+	Tools       []wireTool    `json:"tools,omitempty"`
+	Temperature *float64      `json:"temperature,omitempty"`
+}
+
+type wireMessage struct {
+	Role    string      `json:"role"`
+	Content []wireBlock `json:"content"`
+}
+
+type wireBlock struct {
+	Type      string          `json:"type"`
+	Text      string          `json:"text,omitempty"`
+	ID        string          `json:"id,omitempty"`
+	Name      string          `json:"name,omitempty"`
+	Input     json.RawMessage `json:"input,omitempty"`
+	ToolUseID string          `json:"tool_use_id,omitempty"`
+	Content   string          `json:"content,omitempty"`
+	IsError   bool            `json:"is_error,omitempty"`
+	// Thinking is a pointer so a thinking block always carries the field,
+	// even when empty: current models omit the text by default, and the API
+	// rejects a thinking block without it.
+	Thinking  *string `json:"thinking,omitempty"`
+	Signature string  `json:"signature,omitempty"`
+	Data      string  `json:"data,omitempty"`
+}
+
+type wireTool struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	InputSchema json.RawMessage `json:"input_schema"`
+}
+
+type wireResponse struct {
+	Model      string      `json:"model"`
+	Content    []wireBlock `json:"content"`
+	StopReason string      `json:"stop_reason"`
+	Usage      struct {
+		InputTokens              int `json:"input_tokens"`
+		OutputTokens             int `json:"output_tokens"`
+		CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+		CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+	} `json:"usage"`
+}
+
+func encodeRequest(req llm.Request, defaultMax int) wireRequest {
+	w := wireRequest{
+		Model:       req.Model,
+		MaxTokens:   req.MaxTokens,
+		System:      req.System,
+		Temperature: req.Temperature,
+	}
+	if w.MaxTokens == 0 {
+		w.MaxTokens = defaultMax
+	}
+	for _, t := range req.Tools {
+		w.Tools = append(w.Tools, wireTool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})
+	}
+	for _, m := range req.Messages {
+		// Tool results travel in user messages.
+		role := "user"
+		if m.Role == llm.RoleAssistant {
+			role = "assistant"
+		}
+		blocks := encodeParts(m.Parts)
+		if len(blocks) == 0 {
+			continue
+		}
+		// The API wants alternating roles, so merge consecutive same-role
+		// messages. Tool results come first in a merged user turn, as required.
+		if n := len(w.Messages); n > 0 && w.Messages[n-1].Role == role {
+			w.Messages[n-1].Content = append(w.Messages[n-1].Content, blocks...)
+			continue
+		}
+		w.Messages = append(w.Messages, wireMessage{Role: role, Content: blocks})
+	}
+	return w
+}
+
+func encodeParts(parts []llm.Part) []wireBlock {
+	var blocks []wireBlock
+	for _, p := range parts {
+		switch p.Type {
+		case llm.PartText:
+			if p.Text != "" { // the API rejects empty text blocks
+				blocks = append(blocks, wireBlock{Type: "text", Text: p.Text})
+			}
+		case llm.PartToolCall:
+			input := p.ToolCall.Arguments
+			if len(input) == 0 {
+				input = json.RawMessage(`{}`)
+			}
+			blocks = append(blocks, wireBlock{Type: "tool_use", ID: p.ToolCall.ID, Name: p.ToolCall.Name, Input: input})
+		case llm.PartToolResult:
+			r := p.ToolResult
+			blocks = append(blocks, wireBlock{Type: "tool_result", ToolUseID: r.CallID, Content: r.Content, IsError: r.IsError})
+		case llm.PartThinking:
+			t := p.Thinking
+			if t.Redacted {
+				blocks = append(blocks, wireBlock{Type: "redacted_thinking", Data: t.Signature})
+			} else {
+				blocks = append(blocks, wireBlock{Type: "thinking", Thinking: &t.Text, Signature: t.Signature})
+			}
+		}
+	}
+	return blocks
+}
+
+func decodeResponse(w wireResponse) llm.Response {
+	msg := llm.Message{Role: llm.RoleAssistant}
+	for _, b := range w.Content {
+		switch b.Type {
+		case "text":
+			msg.Parts = append(msg.Parts, llm.TextPart(b.Text))
+		case "tool_use":
+			args := b.Input
+			if len(args) == 0 || string(args) == "null" {
+				args = json.RawMessage(`{}`)
+			}
+			msg.Parts = append(msg.Parts, llm.ToolCallPart(llm.ToolCall{ID: b.ID, Name: b.Name, Arguments: args}))
+		case "thinking":
+			msg.Parts = append(msg.Parts, llm.ThinkingPart(llm.Thinking{Text: deref(b.Thinking), Signature: b.Signature}))
+		case "redacted_thinking":
+			msg.Parts = append(msg.Parts, llm.ThinkingPart(llm.Thinking{Signature: b.Data, Redacted: true}))
+		}
+		// Other block types (server-side tools) aren't supported yet and are
+		// dropped; they only appear when such tools are enabled.
+	}
+	return llm.Response{
+		Message:    msg,
+		StopReason: stopReason(w.StopReason),
+		Model:      w.Model,
+		Usage: llm.Usage{
+			InputTokens:      w.Usage.InputTokens,
+			OutputTokens:     w.Usage.OutputTokens,
+			CacheReadTokens:  w.Usage.CacheReadInputTokens,
+			CacheWriteTokens: w.Usage.CacheCreationInputTokens,
+		},
+	}
+}
+
+func stopReason(s string) llm.StopReason {
+	switch s {
+	case "end_turn", "stop_sequence":
+		return llm.StopEndTurn
+	case "tool_use":
+		return llm.StopToolUse
+	case "max_tokens", "model_context_window_exceeded":
+		// Both mean the output was cut off before the model finished.
+		return llm.StopMaxTokens
+	case "refusal":
+		return llm.StopRefusal
+	default:
+		return llm.StopOther
+	}
+}
+
+func decodeError(resp httpx.Response) error {
+	e := &llm.Error{
+		Provider:   providerName,
+		Status:     resp.Status,
+		Kind:       httpx.KindForStatus(resp.Status),
+		RetryAfter: httpx.RetryAfter(resp.Header, time.Now()),
+	}
+	var w struct {
+		Error struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+			Details struct {
+				ErrorCode string `json:"error_code"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(resp.Body, &w) != nil || w.Error.Type == "" {
+		e.Message = httpx.Snippet(resp.Body, 200)
+		return e
+	}
+	e.Message = w.Error.Message
+	msg := strings.ToLower(w.Error.Message)
+	switch w.Error.Type {
+	case "authentication_error", "permission_error":
+		e.Kind = llm.ErrAuth
+	case "not_found_error":
+		e.Kind = llm.ErrModelNotFound
+	case "rate_limit_error":
+		e.Kind = llm.ErrRateLimit
+		// A monthly spend cap is also a 429, but waiting doesn't help.
+		if w.Error.Details.ErrorCode == "enforced_spend_limit_reached" {
+			e.Kind = llm.ErrQuota
+		}
+	case "overloaded_error":
+		e.Kind = llm.ErrOverloaded
+	case "api_error":
+		e.Kind = llm.ErrServer
+	case "billing_error":
+		e.Kind = llm.ErrQuota
+	case "invalid_request_error", "request_too_large":
+		e.Kind = llm.ErrInvalidRequest
+		switch {
+		case strings.Contains(msg, "prompt is too long"), strings.Contains(msg, "context window"):
+			e.Kind = llm.ErrContextLength
+		case strings.Contains(msg, "credit balance"):
+			e.Kind = llm.ErrQuota
+		}
+	}
+	return e
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
