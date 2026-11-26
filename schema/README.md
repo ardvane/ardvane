@@ -17,7 +17,9 @@ Each schema lands in the same change as its Go type, so the two never drift:
 
 | Schema | Lands in |
 |---|---|
-| `message`, `tool_call`, `tool_def` | F1–F2 |
-| `event`, `state`, `checkpoint`, `journal_entry`, `decision` | F3–F4 |
+| `message` (holds tool calls and results) | F1 (done) |
+| `tool_def` | F4 |
+| `checkpoint` (holds the run state), `journal_entry`, `event` | F3 (done) |
+| `decision` | F4 |
 | `agent_config`, `session` | F6 |
 | `memory_item` | M5 |

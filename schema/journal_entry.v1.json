@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/harnesscore/harnesscore/schema/journal_entry.v1.json",
+  "title": "JournalEntry",
+  "description": "The record of one model or tool call (Go: harnesscore.Entry), keyed by run_id and seq. Used for crash recovery, eval recordings and debugging. Unknown fields must be ignored by readers.",
+  "type": "object",
+  "required": ["schema_version", "run_id", "seq", "kind", "fingerprint", "time", "duration_ms"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "run_id": { "type": "string", "minLength": 1 },
+    "seq": { "type": "integer", "minimum": 0 },
+    "kind": { "enum": ["llm_call", "tool_call"] },
+    "fingerprint": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "Hash of what was sent; a resumed run that would send something else must not reuse this entry." },
+    "time": { "type": "string", "format": "date-time" },
+    "duration_ms": { "type": "integer", "minimum": 0 },
+    "llm": { "$ref": "#/$defs/response" },
+    "tool": { "$ref": "#/$defs/tool" }
+  },
+  "oneOf": [
+    { "properties": { "kind": { "const": "llm_call" } }, "required": ["llm"], "not": { "required": ["tool"] } },
+    { "properties": { "kind": { "const": "tool_call" } }, "required": ["tool"], "not": { "required": ["llm"] } }
+  ],
+  "$defs": {
+    "response": {
+      "type": "object",
+      "required": ["message", "stop_reason", "usage", "model"],
+      "properties": {
+        "message": { "$ref": "message.v1.json" },
+        "stop_reason": { "enum": ["end_turn", "tool_use", "max_tokens", "refusal", "other"] },
+        "usage": { "$ref": "checkpoint.v1.json#/$defs/usage" },
+        "model": { "type": "string" }
+      }
+    },
+    "tool": {
+      "type": "object",
+      "required": ["call_id", "name", "content"],
+      "properties": {
+        "call_id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "content": { "type": "string" },
+        "is_error": { "type": "boolean" },
+        "error": { "type": "string", "description": "Set when the tool's source failed, as opposed to the tool's own error result." }
+      }
+    }
+  }
+}

@@ -1,0 +1,1 @@
+{"schema_version":1,"type":"run_failed","run_id":"run-1","time":"2026-01-02T03:04:05Z","span":{"id":"run-1","start":"2026-01-02T03:04:05Z","duration_ms":1500},"run":{"status":"failed","turns":1,"usage":{"input_tokens":120,"output_tokens":18},"cost_usd":0.0042},"error":{"kind":"max_turns","message":"reached the limit of 1 turns"}}

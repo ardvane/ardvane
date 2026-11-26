@@ -10,6 +10,32 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
+// Compiler returns a compiler with every embedded schema added, so
+// cross-file references (such as checkpoint -> message) resolve offline.
+func Compiler() (*jsonschema.Compiler, error) {
+	c := jsonschema.NewCompiler()
+	entries, err := fs.ReadDir(FS(), ".")
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		raw, err := Read(e.Name())
+		if err != nil {
+			return nil, err
+		}
+		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+		if err != nil {
+			return nil, err
+		}
+		if err := c.AddResource(baseID+e.Name(), doc); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
+const baseID = "https://github.com/harnesscore/harnesscore/schema/"
+
 var fileName = regexp.MustCompile(`^[a-z_]+\.v[0-9]+\.json$`)
 
 // Every embedded schema follows the naming and $id conventions and compiles
@@ -43,12 +69,8 @@ func TestSchemasCompile(t *testing.T) {
 			if meta.ID != wantID || meta.Schema != "https://json-schema.org/draft/2020-12/schema" {
 				t.Errorf("$id=%q $schema=%q, want %q and draft 2020-12", meta.ID, meta.Schema, wantID)
 			}
-			doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+			c, err := Compiler()
 			if err != nil {
-				t.Fatal(err)
-			}
-			c := jsonschema.NewCompiler()
-			if err := c.AddResource(meta.ID, doc); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := c.Compile(meta.ID); err != nil {

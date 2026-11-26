@@ -1,0 +1,1 @@
+{"schema_version":1,"run_id":"run-1","seq":2,"kind":"tool_call","fingerprint":"sha256:3f2a9c3f2a9c3f2a9c3f2a9c3f2a9c3f2a9c3f2a9c3f2a9c3f2a9c3f2a9c0b1d","time":"2026-01-02T03:04:05Z","duration_ms":0,"tool":{"call_id":"call_2","name":"get_order","content":"","error":"mcp: call get_order: connection closed"}}

@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/harnesscore/harnesscore/schema/event.v1.json",
+  "title": "Event",
+  "description": "One thing that happened in a run (Go: harnesscore.Event). Events are also the run's trace (spans). They never carry message content, tool arguments or results. Readers must ignore unknown fields and unknown event types.",
+  "type": "object",
+  "required": ["schema_version", "type", "run_id", "time"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "type": { "type": "string", "minLength": 1, "description": "run_started, run_resumed, llm_call, tool_call, run_completed, run_failed or run_cancelled; more may be added." },
+    "run_id": { "type": "string", "minLength": 1 },
+    "tenant": { "type": "string" },
+    "time": { "type": "string", "format": "date-time" },
+    "span": { "$ref": "#/$defs/span" },
+    "llm": { "$ref": "#/$defs/llm" },
+    "tool": { "$ref": "#/$defs/tool" },
+    "run": { "$ref": "#/$defs/run" },
+    "error": { "$ref": "checkpoint.v1.json#/$defs/run_error" }
+  },
+  "allOf": [
+    { "if": { "properties": { "type": { "const": "llm_call" } } }, "then": { "required": ["span", "llm"] } },
+    { "if": { "properties": { "type": { "const": "tool_call" } } }, "then": { "required": ["span", "tool"] } },
+    { "if": { "properties": { "type": { "enum": ["run_completed", "run_failed", "run_cancelled"] } } }, "then": { "required": ["span", "run"] } },
+    { "if": { "properties": { "type": { "const": "run_failed" } } }, "then": { "required": ["error"] } }
+  ],
+  "$defs": {
+    "span": {
+      "type": "object",
+      "required": ["id", "start", "duration_ms"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "description": "The run ID for a run span; llm-<seq> or tool-<seq> for its calls." },
+        "parent_id": { "type": "string" },
+        "start": { "type": "string", "format": "date-time" },
+        "duration_ms": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "llm": {
+      "type": "object",
+      "required": ["seq", "model", "usage", "attempts"],
+      "properties": {
+        "seq": { "type": "integer", "minimum": 0 },
+        "model": { "type": "string" },
+        "stop_reason": { "enum": ["end_turn", "tool_use", "max_tokens", "refusal", "other"] },
+        "usage": { "$ref": "checkpoint.v1.json#/$defs/usage" },
+        "cost_usd": { "type": "number", "minimum": 0, "description": "Absent when the model has no price." },
+        "attempts": { "type": "integer", "minimum": 0, "description": "Provider calls including retries; 0 when replayed." },
+        "replayed": { "type": "boolean", "description": "The reply came from the journal, not the provider." },
+        "error": { "type": "string" }
+      }
+    },
+    "tool": {
+      "type": "object",
+      "required": ["seq", "call_id", "name"],
+      "properties": {
+        "seq": { "type": "integer", "minimum": 0 },
+        "call_id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "risk": { "enum": ["read", "write", "destructive"] },
+        "is_error": { "type": "boolean" },
+        "replayed": { "type": "boolean" },
+        "error": { "type": "string" }
+      }
+    },
+    "run": {
+      "type": "object",
+      "required": ["status", "turns", "usage", "cost_usd"],
+      "properties": {
+        "status": { "enum": ["running", "completed", "failed", "cancelled"] },
+        "turns": { "type": "integer", "minimum": 0 },
+        "usage": { "$ref": "checkpoint.v1.json#/$defs/usage" },
+        "cost_usd": { "type": "number", "minimum": 0 },
+        "cost_unknown": { "type": "boolean" }
+      }
+    }
+  }
+}
