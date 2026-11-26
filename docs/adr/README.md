@@ -5,6 +5,7 @@ One file per decision: `NNNN-short-title.md`, numbered in order, never renumbere
 | ADR | Title | Status |
 |---|---|---|
 | [0001](0001-build-vs-reuse.md) | Build our own harness; borrow, don't depend | Accepted |
+| [0002](0002-mcp-official-go-sdk.md) | Use the official MCP Go SDK for MCP clients | Accepted |
 
 ## Template
 
