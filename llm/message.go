@@ -58,6 +58,11 @@ type ToolCall struct {
 	// this call in later requests (for example Gemini's thought_signature on
 	// function calls). Never shown to the model or edited.
 	Signature string `json:"signature,omitempty"`
+	// RawArguments holds the model's original arguments text when it was not
+	// a valid JSON object (weaker models do this). Arguments is then {} and the
+	// agent loop must answer the call with an error result instead of running
+	// it. Adapters send RawArguments back as-is so the history stays faithful.
+	RawArguments string `json:"raw_arguments,omitempty"`
 }
 
 // ToolResult answers one ToolCall.

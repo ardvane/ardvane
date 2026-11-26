@@ -121,6 +121,11 @@ func TestRequestValidate(t *testing.T) {
 				Message{Role: RoleTool, Parts: []Part{ToolResultPart(ToolResult{CallID: "ghost", Name: "search"})}},
 			)
 		}, `unknown call "ghost"`},
+		{"duplicate call id", func(r *Request) {
+			r.Messages = append(r.Messages,
+				Message{Role: RoleAssistant, Parts: []Part{ToolCallPart(call("c1", "search")), ToolCallPart(call("c1", "search"))}},
+			)
+		}, `duplicate tool call id "c1"`},
 		{"starts with assistant", func(r *Request) {
 			r.Messages = []Message{{Role: RoleAssistant, Parts: []Part{TextPart("hi")}}}
 		}, "first message must be from the user"},
@@ -145,7 +150,7 @@ func TestUsageAdd(t *testing.T) {
 
 func TestErrorClassification(t *testing.T) {
 	retryable := []ErrorKind{ErrRateLimit, ErrOverloaded, ErrTimeout, ErrServer, ErrNetwork}
-	final := []ErrorKind{ErrAuth, ErrInvalidRequest, ErrContextLength, ErrModelNotFound}
+	final := []ErrorKind{ErrAuth, ErrQuota, ErrInvalidRequest, ErrContextLength, ErrModelNotFound}
 	for _, k := range retryable {
 		if !(&Error{Kind: k}).Retryable() {
 			t.Errorf("%s should be retryable", k)

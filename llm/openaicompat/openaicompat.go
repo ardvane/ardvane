@@ -1,0 +1,419 @@
+// Package openaicompat is an llm.Client for the OpenAI Chat Completions wire
+// format, which many providers and local runtimes speak: OpenAI, DeepSeek,
+// Qwen (DashScope), Ollama, vLLM, OpenRouter and others.
+//
+// Reasoning-model features specific to OpenAI (reasoning items carried across
+// tool calls) need the Responses API, which gets its own adapter.
+package openaicompat
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/harnesscore/harnesscore/llm"
+	"github.com/harnesscore/harnesscore/llm/internal/httpx"
+)
+
+// Preset describes one provider that speaks this wire format.
+type Preset struct {
+	// Name is used in errors and as llm.Error.Provider.
+	Name    string
+	BaseURL string
+	// MaxCompletionTokens sends the output cap as max_completion_tokens
+	// (OpenAI's newer field) instead of max_tokens.
+	MaxCompletionTokens bool
+	// KeyOptional allows an empty API key (local runtimes).
+	KeyOptional bool
+	// EchoReasoning sends the model's reasoning back as reasoning_content on
+	// assistant messages. DeepSeek requires this in thinking mode when the
+	// request has tools (400 otherwise); other servers reject or ignore it.
+	EchoReasoning bool
+}
+
+// OpenAI is api.openai.com.
+func OpenAI() Preset {
+	return Preset{Name: "openai", BaseURL: "https://api.openai.com/v1", MaxCompletionTokens: true}
+}
+
+// DeepSeek is api.deepseek.com.
+func DeepSeek() Preset {
+	return Preset{Name: "deepseek", BaseURL: "https://api.deepseek.com/v1", EchoReasoning: true}
+}
+
+// Qwen is Alibaba Cloud Model Studio's OpenAI-compatible endpoint
+// (international region; use WithBaseURL for others).
+func Qwen() Preset {
+	return Preset{Name: "qwen", BaseURL: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"}
+}
+
+// Ollama is a local Ollama server on its default port.
+func Ollama() Preset {
+	return Preset{Name: "ollama", BaseURL: "http://localhost:11434/v1", KeyOptional: true}
+}
+
+// Client talks to a Chat Completions endpoint. It is safe for concurrent use.
+type Client struct {
+	p   Preset
+	key string
+	hc  *http.Client
+}
+
+var (
+	_ llm.Client      = (*Client)(nil)
+	_ llm.ModelLister = (*Client)(nil)
+)
+
+// Option configures a Client.
+type Option func(*Client)
+
+// WithBaseURL overrides the preset's endpoint (another region, a proxy, a
+// self-hosted server or a test server).
+func WithBaseURL(u string) Option { return func(c *Client) { c.p.BaseURL = strings.TrimRight(u, "/") } }
+
+// WithHTTPClient sets the HTTP client. Use it for timeouts and transports.
+func WithHTTPClient(hc *http.Client) Option { return func(c *Client) { c.hc = hc } }
+
+// New returns a client for preset p. The key is only checked for presence
+// (unless the preset allows none): formats change, so the first real call is
+// the only reliable check.
+func New(p Preset, apiKey string, opts ...Option) (*Client, error) {
+	if p.Name == "" || p.BaseURL == "" {
+		return nil, errors.New("openaicompat: preset needs a name and a base URL")
+	}
+	if strings.TrimSpace(apiKey) == "" && !p.KeyOptional {
+		return nil, fmt.Errorf("%s: API key is empty", p.Name)
+	}
+	c := &Client{p: p, key: apiKey, hc: http.DefaultClient}
+	c.p.BaseURL = strings.TrimRight(c.p.BaseURL, "/")
+	for _, o := range opts {
+		o(c)
+	}
+	return c, nil
+}
+
+func (c *Client) header() http.Header {
+	h := http.Header{}
+	if c.key != "" {
+		h.Set("Authorization", "Bearer "+c.key)
+	}
+	return h
+}
+
+// Chat sends one chat completion request.
+func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Response, error) {
+	if err := req.Validate(); err != nil {
+		return llm.Response{}, fmt.Errorf("%s: %w", c.p.Name, err)
+	}
+	resp, err := httpx.Do(ctx, c.hc, c.p.Name, http.MethodPost, c.p.BaseURL+"/chat/completions", c.header(), encodeRequest(req, c.p))
+	if err != nil {
+		return llm.Response{}, err
+	}
+	if resp.Status != http.StatusOK {
+		return llm.Response{}, c.decodeError(resp)
+	}
+	var w chatResponse
+	if err := json.Unmarshal(resp.Body, &w); err != nil {
+		return llm.Response{}, &llm.Error{Provider: c.p.Name, Kind: llm.ErrServer, Status: resp.Status,
+			Message: "malformed response: " + httpx.Snippet(resp.Body, 200), Err: err}
+	}
+	if len(w.Choices) == 0 {
+		return llm.Response{}, &llm.Error{Provider: c.p.Name, Kind: llm.ErrServer, Status: resp.Status, Message: "response has no choices"}
+	}
+	return decodeResponse(w), nil
+}
+
+// ListModels returns the models the endpoint reports.
+func (c *Client) ListModels(ctx context.Context) ([]llm.ModelInfo, error) {
+	resp, err := httpx.Do(ctx, c.hc, c.p.Name, http.MethodGet, c.p.BaseURL+"/models", c.header(), nil)
+	if err != nil {
+		return nil, err
+	}
+	if resp.Status != http.StatusOK {
+		return nil, c.decodeError(resp)
+	}
+	var w struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(resp.Body, &w); err != nil {
+		return nil, &llm.Error{Provider: c.p.Name, Kind: llm.ErrServer, Message: "malformed model list", Err: err}
+	}
+	models := make([]llm.ModelInfo, 0, len(w.Data))
+	for _, m := range w.Data {
+		models = append(models, llm.ModelInfo{ID: m.ID})
+	}
+	return models, nil
+}
+
+// --- wire format ---
+
+type chatRequest struct {
+	Model               string        `json:"model"`
+	Messages            []chatMessage `json:"messages"`
+	Tools               []chatTool    `json:"tools,omitempty"`
+	MaxTokens           int           `json:"max_tokens,omitempty"`
+	MaxCompletionTokens int           `json:"max_completion_tokens,omitempty"`
+	Temperature         *float64      `json:"temperature,omitempty"`
+}
+
+type chatMessage struct {
+	Role             string         `json:"role"`
+	Content          *string        `json:"content,omitempty"`
+	ToolCalls        []chatToolCall `json:"tool_calls,omitempty"`
+	ToolCallID       string         `json:"tool_call_id,omitempty"`
+	ReasoningContent string         `json:"reasoning_content,omitempty"`
+}
+
+type chatToolCall struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+type chatTool struct {
+	Type     string       `json:"type"`
+	Function chatFunction `json:"function"`
+}
+
+type chatFunction struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	Parameters  json.RawMessage `json:"parameters"`
+}
+
+type chatResponse struct {
+	Model   string `json:"model"`
+	Choices []struct {
+		Message      chatMessage `json:"message"`
+		FinishReason string      `json:"finish_reason"`
+	} `json:"choices"`
+	Usage struct {
+		PromptTokens        int `json:"prompt_tokens"`
+		CompletionTokens    int `json:"completion_tokens"`
+		PromptTokensDetails struct {
+			CachedTokens int `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"`
+		CompletionTokensDetails struct {
+			ReasoningTokens int `json:"reasoning_tokens"`
+		} `json:"completion_tokens_details"`
+		// DeepSeek reports cache hits under its own name.
+		PromptCacheHitTokens int `json:"prompt_cache_hit_tokens"`
+	} `json:"usage"`
+}
+
+// toolErrorPrefix marks failed tool results, since this wire format has no
+// error flag on tool messages.
+const toolErrorPrefix = "Tool error: "
+
+func encodeRequest(req llm.Request, p Preset) chatRequest {
+	w := chatRequest{Model: req.Model, Temperature: req.Temperature}
+	if p.MaxCompletionTokens {
+		w.MaxCompletionTokens = req.MaxTokens
+	} else {
+		w.MaxTokens = req.MaxTokens
+	}
+	for _, t := range req.Tools {
+		w.Tools = append(w.Tools, chatTool{Type: "function", Function: chatFunction{
+			Name: t.Name, Description: t.Description, Parameters: t.InputSchema,
+		}})
+	}
+	if req.System != "" {
+		w.Messages = append(w.Messages, chatMessage{Role: "system", Content: ptr(req.System)})
+	}
+	for _, m := range req.Messages {
+		switch m.Role {
+		case llm.RoleUser:
+			w.Messages = append(w.Messages, chatMessage{Role: "user", Content: ptr(m.Text())})
+		case llm.RoleAssistant:
+			cm := chatMessage{Role: "assistant"}
+			if text := m.Text(); text != "" {
+				cm.Content = ptr(text)
+			}
+			// Reasoning goes back only where the preset says the server
+			// wants it; most compatible servers reject or ignore it.
+			if p.EchoReasoning {
+				cm.ReasoningContent = reasoningText(m)
+			}
+			for _, call := range m.ToolCalls() {
+				var tc chatToolCall
+				tc.ID, tc.Type = call.ID, "function"
+				tc.Function.Name = call.Name
+				tc.Function.Arguments = argumentsText(call)
+				cm.ToolCalls = append(cm.ToolCalls, tc)
+			}
+			if cm.Content == nil && len(cm.ToolCalls) == 0 && cm.ReasoningContent == "" {
+				continue // nothing to send
+			}
+			w.Messages = append(w.Messages, cm)
+		case llm.RoleTool:
+			for _, part := range m.Parts {
+				r := part.ToolResult
+				content := r.Content
+				if r.IsError {
+					content = toolErrorPrefix + content
+				}
+				w.Messages = append(w.Messages, chatMessage{Role: "tool", ToolCallID: r.CallID, Content: ptr(content)})
+			}
+		}
+	}
+	return w
+}
+
+func argumentsText(c llm.ToolCall) string {
+	if c.RawArguments != "" {
+		return c.RawArguments
+	}
+	if len(c.Arguments) == 0 {
+		return "{}"
+	}
+	return string(c.Arguments)
+}
+
+func decodeResponse(w chatResponse) llm.Response {
+	choice := w.Choices[0]
+	msg := llm.Message{Role: llm.RoleAssistant}
+	if r := choice.Message.ReasoningContent; r != "" {
+		msg.Parts = append(msg.Parts, llm.ThinkingPart(llm.Thinking{Text: r}))
+	}
+	if choice.Message.Content != nil && *choice.Message.Content != "" {
+		msg.Parts = append(msg.Parts, llm.TextPart(*choice.Message.Content))
+	}
+	seen := make(map[string]bool)
+	for _, tc := range choice.Message.ToolCalls {
+		id := tc.ID
+		if id == "" || seen[id] {
+			id = httpx.NewCallID("call_")
+		}
+		seen[id] = true
+		msg.Parts = append(msg.Parts, llm.ToolCallPart(parseToolCall(id, tc.Function.Name, tc.Function.Arguments)))
+	}
+
+	stop := llm.StopOther
+	switch choice.FinishReason {
+	case "stop":
+		stop = llm.StopEndTurn
+	case "length":
+		stop = llm.StopMaxTokens
+	case "tool_calls", "function_call":
+		stop = llm.StopToolUse
+	case "content_filter":
+		stop = llm.StopRefusal
+	}
+	if len(choice.Message.ToolCalls) > 0 && stop != llm.StopMaxTokens {
+		stop = llm.StopToolUse // some servers report "stop" alongside tool calls
+	}
+
+	u := w.Usage
+	cached := max(u.PromptTokensDetails.CachedTokens, u.PromptCacheHitTokens)
+	return llm.Response{
+		Message:    msg,
+		StopReason: stop,
+		Model:      w.Model,
+		Usage: llm.Usage{
+			InputTokens:     max(u.PromptTokens-cached, 0),
+			OutputTokens:    u.CompletionTokens,
+			CacheReadTokens: cached,
+			ThinkingTokens:  u.CompletionTokensDetails.ReasoningTokens,
+		},
+	}
+}
+
+// parseToolCall keeps valid JSON-object arguments as they are. Anything else
+// (weaker models sometimes emit broken JSON) is kept in RawArguments, with
+// Arguments set to {}, so the agent loop can tell the model what went wrong.
+func parseToolCall(id, name, args string) llm.ToolCall {
+	tc := llm.ToolCall{ID: id, Name: name, Arguments: json.RawMessage(`{}`)}
+	trimmed := strings.TrimSpace(args)
+	if trimmed == "" {
+		return tc
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal([]byte(trimmed), &obj) == nil && obj != nil {
+		var buf bytes.Buffer
+		if json.Compact(&buf, []byte(trimmed)) == nil {
+			tc.Arguments = buf.Bytes()
+		}
+		return tc
+	}
+	tc.RawArguments = args
+	return tc
+}
+
+func (c *Client) decodeError(resp httpx.Response) error {
+	e := &llm.Error{
+		Provider:   c.p.Name,
+		Status:     resp.Status,
+		Kind:       httpx.KindForStatus(resp.Status),
+		RetryAfter: httpx.RetryAfter(resp.Header, time.Now()),
+	}
+	// Usual shape: {"error": {"message", "type", "code"}}; some servers send
+	// {"error": "text"}; code may be a string or a number.
+	var w struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(resp.Body, &w) != nil || len(w.Error) == 0 {
+		e.Message = httpx.Snippet(resp.Body, 200)
+		return e
+	}
+	var detail struct {
+		Message string          `json:"message"`
+		Type    string          `json:"type"`
+		Code    json.RawMessage `json:"code"`
+	}
+	var text string
+	if json.Unmarshal(w.Error, &text) == nil {
+		detail.Message = text
+	} else if json.Unmarshal(w.Error, &detail) != nil {
+		e.Message = httpx.Snippet(resp.Body, 200)
+		return e
+	}
+	e.Message = detail.Message
+	var code string
+	_ = json.Unmarshal(detail.Code, &code)
+	msg := strings.ToLower(detail.Message)
+	switch {
+	case isQuotaCode(code) || isQuotaCode(detail.Type):
+		e.Kind = llm.ErrQuota
+	case code == "context_length_exceeded" || strings.Contains(msg, "maximum context length") || strings.Contains(msg, "context length"):
+		e.Kind = llm.ErrContextLength
+	case code == "model_not_found" || (resp.Status == http.StatusNotFound && strings.Contains(msg, "model")):
+		e.Kind = llm.ErrModelNotFound
+	case code == "invalid_api_key":
+		e.Kind = llm.ErrAuth
+	}
+	return e
+}
+
+// isQuotaCode reports errors that waiting won't fix: no credit left or a
+// spend limit reached. OpenAI sends these as 429, the rate-limit status.
+func isQuotaCode(code string) bool {
+	switch code {
+	case "insufficient_quota", "credit_balance_exhausted", "organization_spend_limit_exceeded",
+		"project_spend_limit_exceeded", "organization_usage_limit_exceeded":
+		return true
+	}
+	return false
+}
+
+// reasoningText joins the message's thinking text.
+func reasoningText(m llm.Message) string {
+	var b strings.Builder
+	for _, p := range m.Parts {
+		if p.Type == llm.PartThinking && p.Thinking.Text != "" {
+			b.WriteString(p.Thinking.Text)
+		}
+	}
+	return b.String()
+}
+
+func ptr(s string) *string { return &s }

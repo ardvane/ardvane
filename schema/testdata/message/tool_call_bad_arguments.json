@@ -1,0 +1,1 @@
+{"role":"assistant","parts":[{"type":"tool_call","tool_call":{"id":"call_1","name":"list_issues","arguments":{},"raw_arguments":"{state: open"}}]}

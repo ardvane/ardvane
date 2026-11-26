@@ -1,6 +1,6 @@
 module github.com/harnesscore/harnesscore
 
-go 1.26.0
+go 1.27.4
 
 require github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 

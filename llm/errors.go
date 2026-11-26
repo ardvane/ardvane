@@ -12,6 +12,7 @@ type ErrorKind string
 
 const (
 	ErrAuth           ErrorKind = "auth"            // bad or missing key, no permission
+	ErrQuota          ErrorKind = "quota"           // billing/credit or quota exhausted; retrying won't help soon
 	ErrRateLimit      ErrorKind = "rate_limit"      // 429; see RetryAfter
 	ErrOverloaded     ErrorKind = "overloaded"      // provider temporarily over capacity
 	ErrInvalidRequest ErrorKind = "invalid_request" // the request itself is wrong; retrying won't help

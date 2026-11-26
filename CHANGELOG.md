@@ -5,10 +5,15 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ## [Unreleased]
 
 ### Added
-- Repository foundation: MIT license, module `github.com/harnesscore/harnesscore`, CI (race tests on Go 1.26 and stable, vet, staticcheck, govulncheck, gitleaks), `make check`.
+- Repository foundation: MIT license, module `github.com/harnesscore/harnesscore`, CI (race tests on Go 1.27 and stable, vet, staticcheck, govulncheck, gitleaks), `make check`.
 - Boundary checks as tests: no host-product names or imports, and a per-package allowlist for third-party dependencies.
 - ADR-0001: build our own harness, borrow ideas and test cases from existing ones.
 - `llm`: provider-neutral message, request and response types (text, tool calls, tool results, thinking with signatures), request validation, typed provider errors with retry classification.
 - `llm/llmtest`: `Scripted`, a test client that plays scripted replies in order, records requests and fails when the script runs out.
 - `schema`: embedded JSON Schemas; first schema `message.v1.json` with golden fixtures that the schema and the Go types must both accept (and both reject when invalid).
 - Boundary checks: separate allowlist for test-only dependencies (`github.com/santhosh-tekuri/jsonschema/v6`).
+- Provider adapters on plain `net/http`: `llm/anthropic` (Messages API), `llm/openaicompat` (Chat Completions; presets for OpenAI, DeepSeek, Qwen, Ollama) and `llm/gemini` (generateContent, with tool-schema cleaning and thought-signature round trips). Each lists models and maps provider errors to typed kinds. Anthropic always sends thinking blocks back with their text field, even when empty (the default display on current models); DeepSeek gets its reasoning back as `reasoning_content`, which it requires in thinking mode with tools; spend-limit and credit errors sent as 429 map to `ErrQuota`.
+- `llm.PreferredModel` and `llm.ProbeModel` (one tiny real call with a timeout), and `llm.PriceTable` (passed in per use, never global; no prices shipped).
+- `ToolCall.RawArguments` keeps a model's broken tool arguments so the agent can report them; `ErrQuota` separates exhausted quota/credit from retryable rate limits; `Request.Validate` rejects duplicate tool call IDs.
+- Minimum Go is 1.27.4, so harnesscore can't be built with a Go that lacks the current standard-library security fixes.
+- Opt-in live tests (`go test -tags=live ./llm/`), skipped unless a provider key is set or Ollama is running.
