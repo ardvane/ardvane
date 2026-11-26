@@ -1,0 +1,256 @@
+package harnesscore
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/harnesscore/harnesscore/llm"
+	"github.com/harnesscore/harnesscore/tools"
+)
+
+// DefaultMaxTurns caps model calls per run when neither the Engine nor the
+// RunSpec sets a limit.
+const DefaultMaxTurns = 50
+
+// storeTimeout bounds checkpoint and journal writes. They run even after the
+// run's context ends, because losing a record of something that happened is
+// worse than finishing a little late.
+const storeTimeout = 30 * time.Second
+
+var (
+	// ErrRunActive means the run is already being run by this Engine.
+	ErrRunActive = errors.New("harnesscore: run is already active")
+	// ErrCancelled is the cause of a run stopped by Engine.Cancel.
+	ErrCancelled = errors.New("harnesscore: run cancelled")
+)
+
+// Engine runs agents: it owns the loop of model calls and tool calls,
+// saves a checkpoint after each step and journals every call.
+//
+// All configuration lives on the Engine (never in package variables), so
+// differently configured Engines can share one process. An Engine is safe
+// for concurrent use.
+type Engine struct {
+	client       llm.Client
+	store        Store
+	sink         EventSink
+	limiter      Limiter
+	pricing      llm.PriceTable
+	retry        RetryPolicy
+	logger       *slog.Logger
+	maxTurns     int
+	interceptors []tools.Interceptor
+
+	mu     sync.Mutex
+	active map[string]context.CancelCauseFunc
+}
+
+// Option configures an Engine.
+type Option func(*Engine)
+
+// WithEvents sends the engine's events to sink (see bus.Bus and
+// NewJSONLSink).
+func WithEvents(sink EventSink) Option { return func(e *Engine) { e.sink = sink } }
+
+// WithLimiter applies per-tenant limits (see NewTenantLimiter).
+func WithLimiter(l Limiter) Option { return func(e *Engine) { e.limiter = l } }
+
+// WithPricing prices model calls. Without a price for a model, runs report
+// CostUnknown.
+func WithPricing(t llm.PriceTable) Option { return func(e *Engine) { e.pricing = t } }
+
+// WithRetry sets the retry policy for model calls.
+func WithRetry(p RetryPolicy) Option { return func(e *Engine) { e.retry = p } }
+
+// WithLogger sets where failures are logged (default slog.Default()).
+func WithLogger(l *slog.Logger) Option { return func(e *Engine) { e.logger = l } }
+
+// WithMaxTurns sets the default turn limit for runs that don't set one.
+func WithMaxTurns(n int) Option { return func(e *Engine) { e.maxTurns = n } }
+
+// WithToolInterceptors wraps every tool call, for example to add
+// credentials to Request.Meta. The first is the outermost. Calls replayed
+// from the journal skip them, because they don't run again.
+func WithToolInterceptors(in ...tools.Interceptor) Option {
+	return func(e *Engine) { e.interceptors = append(e.interceptors, in...) }
+}
+
+// New returns an Engine that calls models with client and keeps
+// checkpoints and the journal in store (store/memstore for in-memory).
+func New(client llm.Client, store Store, opts ...Option) (*Engine, error) {
+	if client == nil {
+		return nil, errors.New("harnesscore: New needs an llm.Client")
+	}
+	if store == nil {
+		return nil, errors.New("harnesscore: New needs a Store (memstore.New() keeps runs in memory)")
+	}
+	e := &Engine{
+		client:   client,
+		store:    store,
+		sink:     nopSink{},
+		limiter:  noLimiter{},
+		retry:    DefaultRetryPolicy(),
+		logger:   slog.Default(),
+		maxTurns: DefaultMaxTurns,
+		active:   make(map[string]context.CancelCauseFunc),
+	}
+	for _, o := range opts {
+		o(e)
+	}
+	if e.sink == nil {
+		e.sink = nopSink{}
+	}
+	if e.limiter == nil {
+		e.limiter = noLimiter{}
+	}
+	if e.logger == nil {
+		e.logger = slog.Default()
+	}
+	if e.maxTurns <= 0 {
+		e.maxTurns = DefaultMaxTurns
+	}
+	e.retry = e.retry.normalized()
+	return e, nil
+}
+
+// RunSpec describes a new run.
+type RunSpec struct {
+	// RunID names the run; empty means a random ID. Reusing an existing ID
+	// fails with ErrConflict.
+	RunID string
+	// Tenant is the host's key for Limiter (an organisation, a user).
+	Tenant string
+	// Model is the model ID passed to the client. Required.
+	Model  string
+	System string
+	// Input is the user's message. Set it or Messages, not both.
+	Input string
+	// Messages is a prepared conversation that starts with a user message.
+	Messages []llm.Message
+	// Tools are the tools offered to the model. They are listed once per
+	// Run or Resume call, so the tool set stays fixed within it.
+	Tools     tools.Source
+	MaxTurns  int
+	MaxTokens int
+}
+
+// Run starts a run and drives it until it completes, fails or is
+// cancelled. It returns the final state. The error is a *RunError if the
+// run failed, the cancellation cause if it was cancelled, and any other
+// error if the run could not be started or saved.
+func (e *Engine) Run(ctx context.Context, spec RunSpec) (State, error) {
+	if spec.Model == "" {
+		return State{}, errors.New("harnesscore: RunSpec.Model is required")
+	}
+	msgs := spec.Messages
+	switch {
+	case spec.Input != "" && len(msgs) > 0:
+		return State{}, errors.New("harnesscore: set RunSpec.Input or Messages, not both")
+	case spec.Input != "":
+		msgs = []llm.Message{llm.UserText(spec.Input)}
+	case len(msgs) == 0:
+		return State{}, errors.New("harnesscore: RunSpec needs Input or Messages")
+	}
+	if spec.RunID == "" {
+		spec.RunID = newRunID()
+	}
+	if spec.MaxTurns <= 0 {
+		spec.MaxTurns = e.maxTurns
+	}
+	if spec.MaxTokens < 0 {
+		return State{}, errors.New("harnesscore: RunSpec.MaxTokens must not be negative")
+	}
+	now := time.Now().UTC()
+	st := State{
+		RunID: spec.RunID, Tenant: spec.Tenant, Status: StatusRunning,
+		Model: spec.Model, System: spec.System, Messages: msgs,
+		MaxTurns: spec.MaxTurns, MaxTokens: spec.MaxTokens,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	probe := llm.Request{Model: st.Model, Messages: st.Messages}
+	if err := probe.Validate(); err != nil {
+		return State{}, fmt.Errorf("harnesscore: invalid RunSpec: %w", err)
+	}
+	if msgs[len(msgs)-1].Role == llm.RoleAssistant {
+		// Its tool calls would run without the model having been asked.
+		return State{}, errors.New("harnesscore: RunSpec.Messages must not end with an assistant message")
+	}
+	return e.drive(ctx, st, 0, spec.Tools, EventRunStarted)
+}
+
+// Resume continues a run from its last checkpoint: one interrupted by a
+// crash or cancelled. Calls already in the journal are not made again;
+// their recorded results are reused. src must offer the same tools as
+// before. A completed or failed run is returned as it is.
+func (e *Engine) Resume(ctx context.Context, runID string, src tools.Source) (State, error) {
+	cp, err := e.store.Load(ctx, runID)
+	if err != nil {
+		return State{}, fmt.Errorf("harnesscore: resume %s: %w", runID, err)
+	}
+	st := cp.State
+	if st.Status.Done() {
+		if st.Error != nil {
+			return st, st.Error
+		}
+		return st, nil
+	}
+	st.Status = StatusRunning
+	return e.drive(ctx, st, cp.Version, src, EventRunResumed)
+}
+
+// Cancel stops an active run of this Engine. The run saves its state as
+// cancelled and can be resumed later. It reports whether the run was
+// active.
+func (e *Engine) Cancel(runID string) bool {
+	e.mu.Lock()
+	cancel, ok := e.active[runID]
+	e.mu.Unlock()
+	if ok {
+		cancel(ErrCancelled)
+	}
+	return ok
+}
+
+func (e *Engine) drive(ctx context.Context, st State, version int, src tools.Source, start EventType) (State, error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	e.mu.Lock()
+	if _, busy := e.active[st.RunID]; busy {
+		e.mu.Unlock()
+		return State{}, fmt.Errorf("%w: %s", ErrRunActive, st.RunID)
+	}
+	e.active[st.RunID] = cancel
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		delete(e.active, st.RunID)
+		e.mu.Unlock()
+	}()
+
+	release, err := e.limiter.Acquire(ctx, st.Tenant, LimitRun)
+	if err != nil {
+		return State{}, fmt.Errorf("harnesscore: waiting for a run slot: %w", context.Cause(ctx))
+	}
+	defer release()
+
+	r := &run{e: e, st: st, version: version, src: src, started: time.Now()}
+	if version == 0 {
+		if err := r.save(ctx); err != nil {
+			return State{}, err
+		}
+	}
+	r.emit(Event{Type: start})
+	return r.loop(ctx)
+}
+
+func newRunID() string {
+	var b [12]byte
+	_, _ = rand.Read(b[:]) // crypto/rand.Read never fails (Go 1.24+)
+	return "run_" + hex.EncodeToString(b[:])
+}

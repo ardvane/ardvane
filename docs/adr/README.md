@@ -6,6 +6,7 @@ One file per decision: `NNNN-short-title.md`, numbered in order, never renumbere
 |---|---|---|
 | [0001](0001-build-vs-reuse.md) | Build our own harness; borrow, don't depend | Accepted |
 | [0002](0002-mcp-official-go-sdk.md) | Use the official MCP Go SDK for MCP clients | Accepted |
+| [0003](0003-engine-core.md) | Engine core: checkpoints, a write-once journal, events as the trace | Accepted |
 
 ## Template
 

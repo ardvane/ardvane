@@ -1,0 +1,102 @@
+package harnesscore
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/harnesscore/harnesscore/llm"
+)
+
+// JournalSchemaVersion is the schema_version of journal entries this package
+// writes.
+const JournalSchemaVersion = 1
+
+// EntryKind says what kind of call a journal entry records.
+type EntryKind string
+
+const (
+	EntryLLMCall  EntryKind = "llm_call"
+	EntryToolCall EntryKind = "tool_call"
+)
+
+// Entry is the journal's record of one model or tool call (schema
+// journal_entry.v1.json).
+//
+// The journal has three uses with one format: crash recovery (a resumed run
+// reuses recorded results instead of calling again, so a tool with side
+// effects never runs twice), eval recordings and debugging.
+type Entry struct {
+	SchemaVersion int       `json:"schema_version"`
+	RunID         string    `json:"run_id"`
+	Seq           int       `json:"seq"`
+	Kind          EntryKind `json:"kind"`
+	// Fingerprint is a hash of what was sent (the whole model request, or
+	// the tool name and arguments). A resumed run that would send something
+	// different fails instead of reusing a result that doesn't belong to it.
+	Fingerprint string    `json:"fingerprint"`
+	Time        time.Time `json:"time"`
+	DurationMS  int64     `json:"duration_ms"`
+	// LLM is set for EntryLLMCall.
+	LLM *llm.Response `json:"llm,omitempty"`
+	// Tool is set for EntryToolCall.
+	Tool *ToolEntry `json:"tool,omitempty"`
+}
+
+// ToolEntry is the recorded outcome of a tool call.
+type ToolEntry struct {
+	CallID  string `json:"call_id"`
+	Name    string `json:"name"`
+	Content string `json:"content"`
+	IsError bool   `json:"is_error,omitempty"`
+	// Error is set when the tool's source failed (not the tool's own error
+	// result, which is Content with IsError).
+	Error string `json:"error,omitempty"`
+}
+
+// ErrEntryExists is returned by Journal.Put for a position already written.
+var ErrEntryExists = errors.New("harnesscore: journal entry already exists")
+
+// Journal records every model and tool call of a run, keyed by the run and
+// the call's position (State.Seq at the time of the call).
+//
+// Entries are write-once: Put on an existing position returns
+// ErrEntryExists. Implementations must be safe for concurrent use and must
+// store copies. harnesstest.TestJournal checks this.
+type Journal interface {
+	Get(ctx context.Context, runID string, seq int) (Entry, bool, error)
+	Put(ctx context.Context, e Entry) error
+}
+
+// Store is where an Engine keeps checkpoints and the journal.
+// store/memstore is the in-memory implementation.
+type Store interface {
+	Checkpointer
+	Journal
+}
+
+func llmFingerprint(req llm.Request) (string, error) {
+	b, err := json.Marshal(req)
+	if err != nil {
+		return "", err
+	}
+	return hash(b), nil
+}
+
+func toolFingerprint(name string, args json.RawMessage) string {
+	var buf bytes.Buffer
+	if json.Compact(&buf, args) != nil {
+		buf.Reset()
+		buf.Write(args)
+	}
+	return hash(append([]byte(name+"\x00"), buf.Bytes()...))
+}
+
+func hash(b []byte) string {
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}

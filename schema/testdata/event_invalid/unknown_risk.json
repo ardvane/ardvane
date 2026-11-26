@@ -1,0 +1,1 @@
+{"schema_version":1,"type":"tool_call","run_id":"run-1","time":"2026-01-02T03:04:05Z","span":{"id":"tool-1","start":"2026-01-02T03:04:05Z","duration_ms":1},"tool":{"seq":1,"call_id":"c","name":"x","risk":"safe"}}

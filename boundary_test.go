@@ -10,6 +10,9 @@ package harnesscore
 import (
 	"bufio"
 	"bytes"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -185,4 +188,73 @@ func goList(t *testing.T, args ...string) string {
 		t.Fatalf("go list %v: %v\n%s", args, err, stderr.String())
 	}
 	return string(out)
+}
+
+// Principle 16: no global mutable state. Settings live on an Engine, agent
+// or run, so tenants sharing a process can't affect each other. Exported
+// package-level variables are forbidden, except sentinel errors (ErrX).
+func TestNoExportedPackageVars(t *testing.T) {
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "testdata", "node_modules":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		for _, bad := range exportedVars(f) {
+			t.Errorf("%s: exported package-level var %s (put settings on the Engine or options; only ErrX sentinels are allowed)", path, bad)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func exportedVars(f *ast.File) []string {
+	var bad []string
+	for _, decl := range f.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			for _, name := range spec.(*ast.ValueSpec).Names {
+				if name.IsExported() && !strings.HasPrefix(name.Name, "Err") {
+					bad = append(bad, name.Name)
+				}
+			}
+		}
+	}
+	return bad
+}
+
+func TestExportedVarsCheck(t *testing.T) {
+	src := `package p
+var ErrX = 1
+var _ = 2
+var internal = 3
+var (
+	Limit = 4
+	ErrY = 5
+)`
+	f, err := parser.ParseFile(token.NewFileSet(), "p.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := exportedVars(f); len(got) != 1 || got[0] != "Limit" {
+		t.Errorf("exportedVars = %v, want [Limit]", got)
+	}
 }

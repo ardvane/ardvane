@@ -1,0 +1,1 @@
+{"schema_version":1,"version":0,"state":{"run_id":"r","status":"running","model":"m","messages":[{"role":"user","parts":[{"type":"text","text":"Where is order 42?"}]}],"max_turns":5,"turns":0,"seq":0,"usage":{"input_tokens":0,"output_tokens":0},"cost_usd":0,"created_at":"2026-01-02T03:04:05Z","updated_at":"2026-01-02T03:04:05Z"}}
