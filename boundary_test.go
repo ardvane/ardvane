@@ -32,6 +32,8 @@ var forbiddenNames = []string{
 // plus golang.org/x/sync, and confine heavier dependencies to sub-packages.
 var allowedDeps = map[string][]string{
 	"golang.org/x/sync/": {},
+	// Official MCP SDK (ADR-0002), confined to the MCP client package.
+	"github.com/modelcontextprotocol/go-sdk/": {modulePath + "/tools/mcp"},
 }
 
 // allowedTestDeps may only be imported from _test.go files. Production code
