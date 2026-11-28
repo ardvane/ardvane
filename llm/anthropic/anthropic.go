@@ -91,7 +91,7 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Response, error
 		return llm.Response{}, &llm.Error{Provider: providerName, Kind: llm.ErrServer, Status: resp.Status,
 			Message: "malformed response: " + httpx.Snippet(resp.Body, 200), Err: err}
 	}
-	return decodeResponse(w), nil
+	return decodeResponse(w)
 }
 
 // ListModels returns every model the key can use, following pagination.
@@ -246,18 +246,19 @@ func encodeParts(parts []llm.Part) []wireBlock {
 	return blocks
 }
 
-func decodeResponse(w wireResponse) llm.Response {
+func decodeResponse(w wireResponse) (llm.Response, error) {
 	msg := llm.Message{Role: llm.RoleAssistant}
+	seen := make(map[string]bool)
 	for _, b := range w.Content {
 		switch b.Type {
 		case "text":
 			msg.Parts = append(msg.Parts, llm.TextPart(b.Text))
 		case "tool_use":
-			args := b.Input
-			if len(args) == 0 || string(args) == "null" {
-				args = json.RawMessage(`{}`)
+			tc, err := httpx.ToolCall(providerName, "toolu_hc_", b.ID, b.Name, b.Input, seen)
+			if err != nil {
+				return llm.Response{}, err
 			}
-			msg.Parts = append(msg.Parts, llm.ToolCallPart(llm.ToolCall{ID: b.ID, Name: b.Name, Arguments: args}))
+			msg.Parts = append(msg.Parts, llm.ToolCallPart(tc))
 		case "thinking":
 			msg.Parts = append(msg.Parts, llm.ThinkingPart(llm.Thinking{Text: deref(b.Thinking), Signature: b.Signature}))
 		case "redacted_thinking":
@@ -276,7 +277,7 @@ func decodeResponse(w wireResponse) llm.Response {
 			CacheReadTokens:  w.Usage.CacheReadInputTokens,
 			CacheWriteTokens: w.Usage.CacheCreationInputTokens,
 		},
-	}
+	}, nil
 }
 
 func stopReason(s string) llm.StopReason {

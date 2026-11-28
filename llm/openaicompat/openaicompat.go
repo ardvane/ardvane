@@ -7,7 +7,6 @@
 package openaicompat
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -125,7 +124,7 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Response, error
 	if len(w.Choices) == 0 {
 		return llm.Response{}, &llm.Error{Provider: c.p.Name, Kind: llm.ErrServer, Status: resp.Status, Message: "response has no choices"}
 	}
-	return decodeResponse(w), nil
+	return decodeResponse(w, c.p.Name)
 }
 
 // ListModels returns the models the endpoint reports.
@@ -279,7 +278,7 @@ func argumentsText(c llm.ToolCall) string {
 	return string(c.Arguments)
 }
 
-func decodeResponse(w chatResponse) llm.Response {
+func decodeResponse(w chatResponse, provider string) (llm.Response, error) {
 	choice := w.Choices[0]
 	msg := llm.Message{Role: llm.RoleAssistant}
 	if r := choice.Message.ReasoningContent; r != "" {
@@ -290,12 +289,11 @@ func decodeResponse(w chatResponse) llm.Response {
 	}
 	seen := make(map[string]bool)
 	for _, tc := range choice.Message.ToolCalls {
-		id := tc.ID
-		if id == "" || seen[id] {
-			id = httpx.NewCallID("call_")
+		call, err := httpx.ToolCall(provider, "call_", tc.ID, tc.Function.Name, []byte(tc.Function.Arguments), seen)
+		if err != nil {
+			return llm.Response{}, err
 		}
-		seen[id] = true
-		msg.Parts = append(msg.Parts, llm.ToolCallPart(parseToolCall(id, tc.Function.Name, tc.Function.Arguments)))
+		msg.Parts = append(msg.Parts, llm.ToolCallPart(call))
 	}
 
 	stop := llm.StopOther
@@ -325,28 +323,7 @@ func decodeResponse(w chatResponse) llm.Response {
 			CacheReadTokens: cached,
 			ThinkingTokens:  u.CompletionTokensDetails.ReasoningTokens,
 		},
-	}
-}
-
-// parseToolCall keeps valid JSON-object arguments as they are. Anything else
-// (weaker models sometimes emit broken JSON) is kept in RawArguments, with
-// Arguments set to {}, so the agent loop can tell the model what went wrong.
-func parseToolCall(id, name, args string) llm.ToolCall {
-	tc := llm.ToolCall{ID: id, Name: name, Arguments: json.RawMessage(`{}`)}
-	trimmed := strings.TrimSpace(args)
-	if trimmed == "" {
-		return tc
-	}
-	var obj map[string]json.RawMessage
-	if json.Unmarshal([]byte(trimmed), &obj) == nil && obj != nil {
-		var buf bytes.Buffer
-		if json.Compact(&buf, []byte(trimmed)) == nil {
-			tc.Arguments = buf.Bytes()
-		}
-		return tc
-	}
-	tc.RawArguments = args
-	return tc
+	}, nil
 }
 
 func (c *Client) decodeError(resp httpx.Response) error {

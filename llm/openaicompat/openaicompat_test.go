@@ -213,8 +213,8 @@ func TestFinishReasons(t *testing.T) {
 			Message      chatMessage `json:"message"`
 			FinishReason string      `json:"finish_reason"`
 		}{Message: chatMessage{Content: ptr("x")}, FinishReason: in})
-		if got := decodeResponse(w).StopReason; got != want {
-			t.Errorf("finish %q -> %s, want %s", in, got, want)
+		if got, _ := decodeResponse(w, "test"); got.StopReason != want {
+			t.Errorf("finish %q -> %s, want %s", in, got.StopReason, want)
 		}
 	}
 }

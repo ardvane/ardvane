@@ -322,21 +322,17 @@ func decodeResponse(w wireResponse, requested string) (llm.Response, error) {
 	}
 	cand := w.Candidates[0]
 	calls := 0
+	seen := make(map[string]bool)
 	for _, p := range cand.Content.Parts {
 		switch {
 		case p.FunctionCall != nil:
-			id := p.FunctionCall.ID
-			if id == "" {
-				id = httpx.NewCallID(syntheticIDPrefix)
+			tc, err := httpx.ToolCall(providerName, syntheticIDPrefix, p.FunctionCall.ID, p.FunctionCall.Name, p.FunctionCall.Args, seen)
+			if err != nil {
+				return llm.Response{}, err
 			}
+			tc.Signature = p.ThoughtSignature
 			calls++
-			args := p.FunctionCall.Args
-			if len(args) == 0 || string(args) == "null" {
-				args = json.RawMessage(`{}`)
-			}
-			resp.Message.Parts = append(resp.Message.Parts, llm.ToolCallPart(llm.ToolCall{
-				ID: id, Name: p.FunctionCall.Name, Arguments: args, Signature: p.ThoughtSignature,
-			}))
+			resp.Message.Parts = append(resp.Message.Parts, llm.ToolCallPart(tc))
 		case p.Thought:
 			resp.Message.Parts = append(resp.Message.Parts, llm.ThinkingPart(llm.Thinking{Text: deref(p.Text), Signature: p.ThoughtSignature}))
 		default:

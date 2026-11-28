@@ -146,3 +146,30 @@ func TestSnippet(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestToolCallNormalizes(t *testing.T) {
+	seen := map[string]bool{}
+	good, err := ToolCall("p", "x_", "c1", "get", []byte(` {"a": 1} `), seen)
+	if err != nil || good.ID != "c1" || string(good.Arguments) != `{"a":1}` || good.RawArguments != "" {
+		t.Errorf("valid call = %+v, %v", good, err)
+	}
+	dup, _ := ToolCall("p", "x_", "c1", "get", nil, seen)
+	if dup.ID == "c1" || !strings.HasPrefix(dup.ID, "x_") || string(dup.Arguments) != `{}` {
+		t.Errorf("repeated id kept: %+v", dup)
+	}
+	missing, _ := ToolCall("p", "x_", "", "get", []byte("null"), seen)
+	if !strings.HasPrefix(missing.ID, "x_") || missing.ID == dup.ID || string(missing.Arguments) != `{}` {
+		t.Errorf("missing id: %+v", missing)
+	}
+	for _, args := range []string{`[1]`, `"text"`, `42`, `{broken`} {
+		tc, err := ToolCall("p", "x_", "", "get", []byte(args), seen)
+		if err != nil || string(tc.Arguments) != `{}` || tc.RawArguments != args {
+			t.Errorf("args %s -> %+v, %v", args, tc, err)
+		}
+	}
+	_, err = ToolCall("p", "x_", "c9", "", []byte(`{}`), seen)
+	var le *llm.Error
+	if !errors.As(err, &le) || le.Kind != llm.ErrServer || !le.Retryable() {
+		t.Errorf("nameless call = %v, want a retryable ErrServer", err)
+	}
+}
