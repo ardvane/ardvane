@@ -142,6 +142,39 @@ func NewCallID(prefix string) string {
 	return prefix + hex.EncodeToString(b)
 }
 
+// ToolCall turns a tool call from a provider reply into one the harness can
+// rely on, whatever the provider sent:
+//   - a missing or repeated id gets a fresh one (prefix + random), so ids
+//     stay unique; seen collects the ids of the reply so far;
+//   - arguments that are not a JSON object become {} with the original text
+//     in RawArguments, so the call is answered with an error the model can
+//     act on instead of being run;
+//   - a call without a name can't be answered at all, so the reply is
+//     rejected as an ErrServer error (retryable: it is a provider glitch).
+func ToolCall(provider, prefix, id, name string, args []byte, seen map[string]bool) (llm.ToolCall, error) {
+	if name == "" {
+		return llm.ToolCall{}, &llm.Error{Provider: provider, Kind: llm.ErrServer, Status: http.StatusOK,
+			Message: "malformed response: tool call without a name"}
+	}
+	if id == "" || seen[id] {
+		id = NewCallID(prefix)
+	}
+	seen[id] = true
+	tc := llm.ToolCall{ID: id, Name: name, Arguments: json.RawMessage(`{}`)}
+	trimmed := bytes.TrimSpace(args)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return tc, nil
+	}
+	var obj map[string]json.RawMessage
+	var buf bytes.Buffer
+	if json.Unmarshal(trimmed, &obj) == nil && obj != nil && json.Compact(&buf, trimmed) == nil {
+		tc.Arguments = buf.Bytes()
+		return tc, nil
+	}
+	tc.RawArguments = string(args)
+	return tc, nil
+}
+
 // Snippet returns at most n bytes of body as text, for error messages when a
 // provider's error body can't be parsed.
 func Snippet(body []byte, n int) string {

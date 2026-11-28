@@ -93,7 +93,9 @@ func sanitize(s map[string]any) map[string]any {
 					clean = append(clean, sanitize(im))
 				}
 			}
-			out[k] = clean
+			if len(clean) > 0 { // an empty anyOf would be sent as null, which Gemini rejects
+				out[k] = clean
+			}
 		default:
 			if allowedKeywords[k] {
 				out[k] = v

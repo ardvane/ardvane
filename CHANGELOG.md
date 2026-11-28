@@ -4,6 +4,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Fixed
+- Adapters no longer pass malformed tool calls from a provider to the agent: a missing or repeated call ID gets a fresh one, arguments that are not a JSON object are kept in `RawArguments` (the model is told and can retry), and a call without a name is rejected as a retryable server error. Found by fuzzing.
+- Gemini: an empty `anyOf` in a tool schema is dropped instead of being sent as `null`, which Gemini rejects. Found by fuzzing.
+
 ### Added
 - Repository foundation: MIT license, module `github.com/harnesscore/harnesscore`, CI (race tests on Go 1.27 and stable, vet, staticcheck, govulncheck, gitleaks), `make check`.
 - Boundary checks as tests: no host-product names or imports, and a per-package allowlist for third-party dependencies.
@@ -23,5 +27,6 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - `store/memstore` (in-memory checkpoints and journal) and `harnesstest`, conformance suites that any host store must pass.
 - Schemas `checkpoint.v1.json`, `journal_entry.v1.json` and `event.v1.json`, with golden fixtures and a test that the engine's real output matches them.
 - Boundary check: no exported package-level variables except sentinel errors (no global mutable state).
+- Fuzz tests for every adapter's reply parsing (arbitrary status and body through the real `Chat` path) and for the Gemini schema cleaner; `make fuzz`. Dependabot for Go modules and GitHub Actions.
 - Minimum Go is 1.27.4, so harnesscore can't be built with a Go that lacks the current standard-library security fixes.
 - Opt-in live tests (`go test -tags=live ./llm/`), skipped unless a provider key is set or Ollama is running.
