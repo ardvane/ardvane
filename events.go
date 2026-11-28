@@ -24,6 +24,10 @@ const (
 	EventRunCompleted EventType = "run_completed"
 	EventRunFailed    EventType = "run_failed"
 	EventRunCancelled EventType = "run_cancelled"
+	EventRunSuspended EventType = "run_suspended" // waiting for approval decisions
+
+	EventApprovalRequested EventType = "approval_requested" // a call was sent to the Approver (Approval)
+	EventApprovalDecided   EventType = "approval_decided"   // a call was approved or rejected (Approval)
 )
 
 // Event is one thing that happened in a run (schema event.v1.json).
@@ -41,6 +45,8 @@ type Event struct {
 	Span          *Span     `json:"span,omitempty"`
 	LLM           *LLMInfo  `json:"llm,omitempty"`
 	Tool          *ToolInfo `json:"tool,omitempty"`
+	// Approval is set on approval events.
+	Approval *ApprovalInfo `json:"approval,omitempty"`
 	// Run is set on run-ending events.
 	Run   *RunInfo  `json:"run,omitempty"`
 	Error *RunError `json:"error,omitempty"`
@@ -78,9 +84,20 @@ type ToolInfo struct {
 	Risk     tools.Risk `json:"risk,omitempty"`
 	IsError  bool       `json:"is_error,omitempty"`
 	Replayed bool       `json:"replayed,omitempty"`
+	// InDoubt means the call was cut off by a crash and not run again.
+	InDoubt bool `json:"in_doubt,omitempty"`
 	// Error is set when the call failed outside the tool's own logic
 	// (timeout, panic, source failure); see tools.Outcome.
 	Error string `json:"error,omitempty"`
+}
+
+// ApprovalInfo describes an approval request or decision.
+type ApprovalInfo struct {
+	CallID  string     `json:"call_id"`
+	Name    string     `json:"name,omitempty"`
+	Risk    tools.Risk `json:"risk,omitempty"`
+	Verdict Verdict    `json:"verdict,omitempty"`
+	By      string     `json:"by,omitempty"`
 }
 
 // RunInfo sums up a run at its end.

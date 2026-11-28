@@ -7,20 +7,23 @@
   "required": ["schema_version", "type", "run_id", "time"],
   "properties": {
     "schema_version": { "const": 1 },
-    "type": { "type": "string", "minLength": 1, "description": "run_started, run_resumed, llm_call, tool_call, run_completed, run_failed or run_cancelled; more may be added." },
+    "type": { "type": "string", "minLength": 1, "description": "run_started, run_resumed, llm_call, tool_call, approval_requested, approval_decided, run_completed, run_failed, run_cancelled or run_suspended; more may be added." },
     "run_id": { "type": "string", "minLength": 1 },
     "tenant": { "type": "string" },
     "time": { "type": "string", "format": "date-time" },
     "span": { "$ref": "#/$defs/span" },
     "llm": { "$ref": "#/$defs/llm" },
     "tool": { "$ref": "#/$defs/tool" },
+    "approval": { "$ref": "#/$defs/approval" },
     "run": { "$ref": "#/$defs/run" },
     "error": { "$ref": "checkpoint.v1.json#/$defs/run_error" }
   },
   "allOf": [
     { "if": { "properties": { "type": { "const": "llm_call" } } }, "then": { "required": ["span", "llm"] } },
     { "if": { "properties": { "type": { "const": "tool_call" } } }, "then": { "required": ["span", "tool"] } },
-    { "if": { "properties": { "type": { "enum": ["run_completed", "run_failed", "run_cancelled"] } } }, "then": { "required": ["span", "run"] } },
+    { "if": { "properties": { "type": { "enum": ["run_completed", "run_failed", "run_cancelled", "run_suspended"] } } }, "then": { "required": ["span", "run"] } },
+    { "if": { "properties": { "type": { "enum": ["approval_requested", "approval_decided"] } } }, "then": { "required": ["approval"] } },
+    { "if": { "properties": { "type": { "const": "approval_decided" } } }, "then": { "properties": { "approval": { "required": ["verdict"] } } } },
     { "if": { "properties": { "type": { "const": "run_failed" } } }, "then": { "required": ["error"] } }
   ],
   "$defs": {
@@ -58,14 +61,26 @@
         "risk": { "enum": ["read", "write", "destructive"] },
         "is_error": { "type": "boolean" },
         "replayed": { "type": "boolean" },
+        "in_doubt": { "type": "boolean", "description": "Cut off by a crash and not run again." },
         "error": { "type": "string" }
+      }
+    },
+    "approval": {
+      "type": "object",
+      "required": ["call_id"],
+      "properties": {
+        "call_id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "risk": { "enum": ["read", "write", "destructive"] },
+        "verdict": { "enum": ["approve", "reject"] },
+        "by": { "type": "string" }
       }
     },
     "run": {
       "type": "object",
       "required": ["status", "turns", "usage", "cost_usd"],
       "properties": {
-        "status": { "enum": ["running", "completed", "failed", "cancelled"] },
+        "status": { "enum": ["running", "completed", "failed", "cancelled", "suspended"] },
         "turns": { "type": "integer", "minimum": 0 },
         "usage": { "$ref": "checkpoint.v1.json#/$defs/usage" },
         "cost_usd": { "type": "number", "minimum": 0 },

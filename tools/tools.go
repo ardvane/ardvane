@@ -52,6 +52,11 @@ type Def struct {
 	Risk        Risk
 	// Timeout bounds one call. Zero uses the executor's default.
 	Timeout time.Duration
+	// Idempotent means repeating a call with the same
+	// Request.IdempotencyKey has no extra effect (the tool, or the API
+	// behind it, deduplicates by the key). A resumed run may then repeat a
+	// write that was cut off by a crash; otherwise it won't.
+	Idempotent bool
 }
 
 // namePattern is the tool-name format accepted by all supported providers
@@ -83,6 +88,11 @@ type Request struct {
 	// Meta carries values for the tool that the model never sees, such as
 	// credentials (sent as MCP _meta). Interceptors fill it in.
 	Meta map[string]any
+	// IdempotencyKey identifies this call within its run. It stays the
+	// same when the call is retried or its run resumes, so a tool can pass
+	// it on to APIs that deduplicate (such as an Idempotency-Key header).
+	// Empty when the call isn't run by an Engine.
+	IdempotencyKey string
 }
 
 // Result is what a tool returns.

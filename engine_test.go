@@ -683,11 +683,18 @@ func TestJournalWriteFailureFailsTheRun(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 
-	// A tool that ran keeps its result in the checkpoint, and the run fails.
+	// A write whose start can't be recorded is not run at all.
 	ct := newCounterTools(t)
+	_, err = newEngine(t, llmtest.NewScripted(llmtest.Reply(call("c1", "charge", `{}`))), &toolJournalFailStore{Store: memstore.New(), failPending: true}).
+		Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x", Tools: ct.src})
+	if !errors.As(err, &re) || re.Kind != harnesscore.FailStore || ct.charges.Load() != 0 {
+		t.Fatalf("err = %v, charges %d", err, ct.charges.Load())
+	}
+
+	// A tool that ran keeps its result in the checkpoint even if its outcome
+	// can't be journaled, and the run fails.
 	inner := memstore.New()
-	toolOnly := &toolJournalFailStore{Store: inner}
-	st, err := newEngine(t, llmtest.NewScripted(llmtest.Reply(call("c1", "charge", `{}`))), toolOnly).
+	st, err := newEngine(t, llmtest.NewScripted(llmtest.Reply(call("c1", "charge", `{}`))), &toolJournalFailStore{Store: inner}).
 		Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x", Tools: ct.src})
 	if !errors.As(err, &re) || re.Kind != harnesscore.FailStore || ct.charges.Load() != 1 {
 		t.Fatalf("err = %v, charges %d", err, ct.charges.Load())
@@ -697,10 +704,15 @@ func TestJournalWriteFailureFailsTheRun(t *testing.T) {
 	}
 }
 
-type toolJournalFailStore struct{ *memstore.Store }
+// toolJournalFailStore fails tool outcomes (or, with failPending, the
+// records of calls starting).
+type toolJournalFailStore struct {
+	*memstore.Store
+	failPending bool
+}
 
 func (s *toolJournalFailStore) Put(ctx context.Context, e harnesscore.Entry) error {
-	if e.Kind == harnesscore.EntryToolCall {
+	if e.Kind == harnesscore.EntryToolCall && e.Pending == s.failPending {
 		return errors.New("disk full")
 	}
 	return s.Store.Put(ctx, e)

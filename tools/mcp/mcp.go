@@ -10,6 +10,8 @@
 //     Annotations come from the server, so they are only hints.
 //   - Values that the model must not see, such as credentials, travel in
 //     tools.Request.Meta and reach the server as _meta, never as arguments.
+//   - Request.IdempotencyKey reaches the server in _meta as
+//     "harnesscore/idempotency-key".
 //   - The client advertises no capabilities (no roots, sampling or
 //     elicitation), so a server can't ask it for anything.
 //
@@ -32,6 +34,9 @@ import (
 
 	"github.com/harnesscore/harnesscore/tools"
 )
+
+// IdempotencyKeyMeta is the _meta key that carries a call's idempotency key.
+const IdempotencyKeyMeta = "harnesscore/idempotency-key"
 
 // Source is a connected MCP server. It is safe for concurrent use.
 type Source struct {
@@ -73,8 +78,9 @@ func WithRisk(risk map[string]tools.Risk) Option {
 }
 
 // TrustAnnotations derives risk from the server's tool annotations:
-// readOnlyHint means RiskRead, destructiveHint false means RiskWrite. Use it
-// only for servers you trust, since a server can claim anything.
+// readOnlyHint means RiskRead, destructiveHint false means RiskWrite, and
+// idempotentHint marks the tool Idempotent. Use it only for servers you
+// trust, since a server can claim anything.
 func TrustAnnotations() Option { return func(c *config) { c.trustHint = true } }
 
 // WithTimeout sets the timeout of every tool from this server (otherwise
@@ -161,6 +167,7 @@ func (s *Source) List(ctx context.Context) ([]tools.Def, error) {
 			InputSchema: schema,
 			Risk:        s.risk(t),
 			Timeout:     s.cfg.timeout,
+			Idempotent:  s.cfg.trustHint && t.Annotations != nil && t.Annotations.IdempotentHint,
 		})
 	}
 	s.mu.Lock()
@@ -197,10 +204,18 @@ func (s *Source) Call(ctx context.Context, req tools.Request) (tools.Result, err
 	if len(args) == 0 {
 		args = json.RawMessage(`{}`)
 	}
+	meta := req.Meta
+	if req.IdempotencyKey != "" {
+		meta = make(map[string]any, len(req.Meta)+1)
+		for k, v := range req.Meta {
+			meta[k] = v
+		}
+		meta[IdempotencyKeyMeta] = req.IdempotencyKey
+	}
 	res, err := s.session.CallTool(ctx, &sdk.CallToolParams{
 		Name:      server,
 		Arguments: args,
-		Meta:      sdk.Meta(req.Meta),
+		Meta:      sdk.Meta(meta),
 	})
 	if err != nil {
 		return tools.Result{}, fmt.Errorf("mcp: call %s: %w", server, err)
