@@ -46,6 +46,8 @@ type Engine struct {
 	logger       *slog.Logger
 	maxTurns     int
 	interceptors []tools.Interceptor
+	approver     Approver
+	approvalFor  []tools.Risk
 
 	mu     sync.Mutex
 	active map[string]context.CancelCauseFunc
@@ -91,14 +93,15 @@ func New(client llm.Client, store Store, opts ...Option) (*Engine, error) {
 		return nil, errors.New("harnesscore: New needs a Store (memstore.New() keeps runs in memory)")
 	}
 	e := &Engine{
-		client:   client,
-		store:    store,
-		sink:     nopSink{},
-		limiter:  noLimiter{},
-		retry:    DefaultRetryPolicy(),
-		logger:   slog.Default(),
-		maxTurns: DefaultMaxTurns,
-		active:   make(map[string]context.CancelCauseFunc),
+		client:      client,
+		store:       store,
+		sink:        nopSink{},
+		limiter:     noLimiter{},
+		retry:       DefaultRetryPolicy(),
+		logger:      slog.Default(),
+		maxTurns:    DefaultMaxTurns,
+		approvalFor: []tools.Risk{tools.RiskDestructive},
+		active:      make(map[string]context.CancelCauseFunc),
 	}
 	for _, o := range opts {
 		o(e)
@@ -185,8 +188,10 @@ func (e *Engine) Run(ctx context.Context, spec RunSpec) (State, error) {
 }
 
 // Resume continues a run from its last checkpoint: one interrupted by a
-// crash or cancelled. Calls already in the journal are not made again;
-// their recorded results are reused. src must offer the same tools as
+// crash, cancelled, or suspended for approval. Calls already in the journal
+// are not made again; their recorded results are reused. A write cut off
+// by a crash is run again only if its tool is Idempotent; otherwise the
+// model is told its outcome is unknown. src must offer the same tools as
 // before. A completed or failed run is returned as it is.
 func (e *Engine) Resume(ctx context.Context, runID string, src tools.Source) (State, error) {
 	cp, err := e.store.Load(ctx, runID)

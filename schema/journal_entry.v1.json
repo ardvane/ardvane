@@ -11,6 +11,7 @@
     "seq": { "type": "integer", "minimum": 0 },
     "kind": { "enum": ["llm_call", "tool_call"] },
     "fingerprint": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "Hash of what was sent; a resumed run that would send something else must not reuse this entry." },
+    "pending": { "type": "boolean", "description": "A write or destructive tool call that started and has no outcome yet. Still pending on resume means the process stopped during the call: its effect is unknown. May be replaced once by the outcome." },
     "time": { "type": "string", "format": "date-time" },
     "duration_ms": { "type": "integer", "minimum": 0 },
     "llm": { "$ref": "#/$defs/response" },
@@ -39,7 +40,8 @@
         "name": { "type": "string", "minLength": 1 },
         "content": { "type": "string" },
         "is_error": { "type": "boolean" },
-        "error": { "type": "string", "description": "Set when the tool's source failed, as opposed to the tool's own error result." }
+        "error": { "type": "string", "description": "Set when the tool's source failed, as opposed to the tool's own error result." },
+        "in_doubt": { "type": "boolean", "description": "The call was cut off by a crash and not run again; content tells the model its outcome is unknown." }
       }
     }
   }

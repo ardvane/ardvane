@@ -38,9 +38,13 @@ type Entry struct {
 	// Fingerprint is a hash of what was sent (the whole model request, or
 	// the tool name and arguments). A resumed run that would send something
 	// different fails instead of reusing a result that doesn't belong to it.
-	Fingerprint string    `json:"fingerprint"`
-	Time        time.Time `json:"time"`
-	DurationMS  int64     `json:"duration_ms"`
+	Fingerprint string `json:"fingerprint"`
+	// Pending marks a write or destructive tool call that was started and
+	// has no outcome yet. If it is still pending when a run resumes, the
+	// process stopped during the call: its effect is unknown.
+	Pending    bool      `json:"pending,omitempty"`
+	Time       time.Time `json:"time"`
+	DurationMS int64     `json:"duration_ms"`
 	// LLM is set for EntryLLMCall.
 	LLM *llm.Response `json:"llm,omitempty"`
 	// Tool is set for EntryToolCall.
@@ -56,6 +60,9 @@ type ToolEntry struct {
 	// Error is set when the tool's source failed (not the tool's own error
 	// result, which is Content with IsError).
 	Error string `json:"error,omitempty"`
+	// InDoubt means the call was cut off by a crash and was not run again;
+	// Content tells the model its outcome is unknown.
+	InDoubt bool `json:"in_doubt,omitempty"`
 }
 
 // ErrEntryExists is returned by Journal.Put for a position already written.
@@ -64,9 +71,12 @@ var ErrEntryExists = errors.New("harnesscore: journal entry already exists")
 // Journal records every model and tool call of a run, keyed by the run and
 // the call's position (State.Seq at the time of the call).
 //
-// Entries are write-once: Put on an existing position returns
-// ErrEntryExists. Implementations must be safe for concurrent use and must
-// store copies. harnesstest.TestJournal checks this.
+// Entries are write-once, with one exception: a Pending entry may be
+// replaced, once, by a non-pending entry of the same kind and fingerprint
+// (the call's outcome). Any other Put on an existing position returns
+// ErrEntryExists. Implementations must be safe for concurrent use, must
+// make that check atomic and must store copies. harnesstest.TestJournal
+// checks this.
 type Journal interface {
 	Get(ctx context.Context, runID string, seq int) (Entry, bool, error)
 	Put(ctx context.Context, e Entry) error

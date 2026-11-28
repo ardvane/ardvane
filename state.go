@@ -17,10 +17,11 @@ const (
 	StatusCompleted Status = "completed" // the model finished; Output holds its answer
 	StatusFailed    Status = "failed"    // stopped by an error; Error says why
 	StatusCancelled Status = "cancelled" // stopped by the host; Resume continues it
+	StatusSuspended Status = "suspended" // waiting for approval decisions (Engine.Decide, then Resume)
 )
 
 // Done reports whether the run has finished for good: completed or failed.
-// Running and cancelled runs can be resumed.
+// Running, cancelled and suspended runs can be resumed.
 func (s Status) Done() bool { return s == StatusCompleted || s == StatusFailed }
 
 // FailKind says why a run failed.
@@ -36,6 +37,8 @@ const (
 	FailTools           FailKind = "tools"            // the tools could not be listed
 	FailJournalMismatch FailKind = "journal_mismatch" // resumed run no longer matches its journal
 	FailStore           FailKind = "store"            // the journal could not be written
+	FailNoApprover      FailKind = "no_approver"      // a call needs approval and the Engine has no Approver
+	FailApproval        FailKind = "approval"         // the Approver failed or returned no valid verdict
 )
 
 // RunError is why a run failed. It is stored in the run's state and
@@ -75,8 +78,10 @@ type State struct {
 	CostUnknown bool      `json:"cost_unknown,omitempty"`
 	Output      string    `json:"output,omitempty"`
 	Error       *RunError `json:"error,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	// Approvals holds every approval decision of the run, by tool call ID.
+	Approvals map[string]Decision `json:"approvals,omitempty"`
+	CreatedAt time.Time           `json:"created_at"`
+	UpdatedAt time.Time           `json:"updated_at"`
 }
 
 // CheckpointSchemaVersion is the schema_version of checkpoints this package

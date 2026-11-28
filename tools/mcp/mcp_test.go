@@ -58,7 +58,7 @@ func newServer(s *seen) *sdk.Server {
 			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "order shipped"}}}, nil, nil
 		})
 	object := map[string]any{"type": "object", "properties": map[string]any{}}
-	srv.AddTool(&sdk.Tool{Name: "add_note", InputSchema: object, Annotations: &sdk.ToolAnnotations{DestructiveHint: boolPtr(false)}},
+	srv.AddTool(&sdk.Tool{Name: "add_note", InputSchema: object, Annotations: &sdk.ToolAnnotations{DestructiveHint: boolPtr(false), IdempotentHint: true}},
 		func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "noted"}}}, nil
 		})
@@ -449,5 +449,38 @@ func TestConnectErrors(t *testing.T) {
 	_, err := HTTP(ctx, hs.URL, hs.Client())
 	if err == nil {
 		t.Error("HTTP to a failing server succeeded")
+	}
+}
+
+func TestIdempotencyKeyReachesServerInMeta(t *testing.T) {
+	s := &seen{}
+	src := connectInMemory(t, s)
+	defs(t, src)
+	meta := map[string]any{"credential": "token-for-test"}
+	_, err := src.Call(context.Background(), tools.Request{
+		Call:           llm.ToolCall{ID: "c1", Name: "get_order", Arguments: json.RawMessage(`{"order_id":42}`)},
+		Meta:           meta,
+		IdempotencyKey: "run-1-3",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.meta[IdempotencyKeyMeta] != "run-1-3" || s.meta["credential"] != "token-for-test" {
+		t.Errorf("server _meta = %v", s.meta)
+	}
+	if _, changed := meta[IdempotencyKeyMeta]; changed {
+		t.Error("the caller's Meta map was modified")
+	}
+}
+
+func TestIdempotentHintNeedsTrust(t *testing.T) {
+	if d := defs(t, connectInMemory(t, &seen{})); d["add_note"].Idempotent {
+		t.Error("idempotentHint trusted without TrustAnnotations")
+	}
+	d := defs(t, connectInMemory(t, &seen{}, TrustAnnotations()))
+	if !d["add_note"].Idempotent || d["get_order"].Idempotent {
+		t.Errorf("trusted: add_note %v, get_order %v", d["add_note"].Idempotent, d["get_order"].Idempotent)
 	}
 }

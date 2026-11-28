@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -165,5 +166,73 @@ func TestEngineOutputMatchesSchemas(t *testing.T) {
 	}
 	if len(rec.all()) < 8 {
 		t.Errorf("only %d events", len(rec.all()))
+	}
+}
+
+// The approval and in-doubt paths also write schema-valid records.
+func TestApprovalAndInDoubtOutputMatchesSchemas(t *testing.T) {
+	ctx := context.Background()
+	rec := &recorder{}
+	cpSchema := compileSchema(t, "checkpoint.v1.json")
+	jSchema := compileSchema(t, "journal_entry.v1.json")
+	evSchema := compileSchema(t, "event.v1.json")
+	checkRun := func(store harnesscore.Store, runID string) {
+		t.Helper()
+		cp := load(t, store, runID)
+		b, _ := json.Marshal(cp)
+		if err := validate(t, cpSchema, b); err != nil {
+			t.Errorf("checkpoint: %v\n%s", err, b)
+		}
+		for seq := range cp.State.Seq + 1 {
+			if ent, found, _ := store.Get(ctx, runID, seq); found {
+				b, _ := json.Marshal(ent)
+				if err := validate(t, jSchema, b); err != nil {
+					t.Errorf("journal %d: %v\n%s", seq, err, b)
+				}
+			}
+		}
+	}
+
+	// Suspended, then one call rejected and one approved.
+	store := memstore.New()
+	p := newPayTools(t, false)
+	e := newEngine(t, llmtest.NewScripted(llmtest.Reply(call("c1", "refund", `{}`), call("c2", "refund", `{}`)), text("done")), store,
+		harnesscore.WithApprover(&countingApprover{verdict: harnesscore.VerdictPending}), harnesscore.WithEvents(rec))
+	if _, err := e.Run(ctx, harnesscore.RunSpec{RunID: "run-a", Model: "m", Input: "x", Tools: p.src}); !errors.Is(err, harnesscore.ErrSuspended) {
+		t.Fatal(err)
+	}
+	checkRun(store, "run-a")
+	_ = e.Decide(ctx, "run-a", "c1", harnesscore.Decision{Verdict: harnesscore.VerdictReject, Reason: "no", By: "m"})
+	_ = e.Decide(ctx, "run-a", "c2", harnesscore.Decision{Verdict: harnesscore.VerdictApprove})
+	if _, err := e.Resume(ctx, "run-a", p.src); err != nil {
+		t.Fatal(err)
+	}
+	checkRun(store, "run-a")
+
+	// In doubt after a crash mid-call.
+	crashStore, pay, runID := crashMidPay(t, false)
+	if ent, _, _ := crashStore.Get(ctx, runID, 1); ent.Pending {
+		b, _ := json.Marshal(ent)
+		if err := validate(t, jSchema, b); err != nil {
+			t.Errorf("pending entry: %v\n%s", err, b)
+		}
+	}
+	if _, err := newEngine(t, llmtest.NewScripted(text("unsure")), crashStore, harnesscore.WithEvents(rec)).Resume(ctx, runID, pay.src); err != nil {
+		t.Fatal(err)
+	}
+	checkRun(crashStore, runID)
+
+	seen := map[harnesscore.EventType]bool{}
+	for _, ev := range rec.all() {
+		seen[ev.Type] = true
+		b, _ := json.Marshal(ev)
+		if err := validate(t, evSchema, b); err != nil {
+			t.Errorf("event %s: %v\n%s", ev.Type, err, b)
+		}
+	}
+	for _, want := range []harnesscore.EventType{harnesscore.EventApprovalRequested, harnesscore.EventApprovalDecided, harnesscore.EventRunSuspended, harnesscore.EventToolCall} {
+		if !seen[want] {
+			t.Errorf("no %s event was checked", want)
+		}
 	}
 }

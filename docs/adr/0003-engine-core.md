@@ -29,7 +29,7 @@ Option 2, with these rules:
 ## Consequences
 - Easier: crash recovery is testable with an ordinary store that fails one save. The journal is also M1's recording format, so evals get replay for free. Hosts can plug in their own stores and check them with `harnesstest`.
 - Harder: a resumed run must be deterministic up to its last journaled call. Changing tools, model or messages mid-run is detected and refused, not tolerated.
-- Not covered yet: a call that *started* but was never journaled (the process died during the call) still runs again on resume. M9 adds idempotency keys and approval-before-retry for that window. A tool's timeout also includes any wait for a limiter slot.
+- Not covered yet: a call that *started* but was never journaled (the process died during the call) still runs again on resume. ADR-0004 closes this with intent records and the in-doubt rule. A tool's timeout also includes any wait for a limiter slot.
 - `filestore` (F5) is the second implementation of `Checkpointer` and `Journal`, as principle 1 requires; it must pass `harnesstest`.
 
 ## Measurement

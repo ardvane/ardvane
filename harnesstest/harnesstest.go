@@ -225,6 +225,64 @@ func TestJournal(t *testing.T, newJournal func(t *testing.T) harnesscore.Journal
 		}
 	})
 
+	t.Run("a pending entry is replaced once by its outcome", func(t *testing.T) {
+		j := newJournal(t)
+		pending := entry("run-1", 4)
+		pending.Pending, pending.Tool.Content = true, ""
+		if err := j.Put(ctx, pending); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.Put(ctx, pending); !errors.Is(err, harnesscore.ErrEntryExists) {
+			t.Errorf("second pending Put = %v, want ErrEntryExists", err)
+		}
+		other := entry("run-1", 4)
+		other.Fingerprint = "sha256:different"
+		if err := j.Put(ctx, other); !errors.Is(err, harnesscore.ErrEntryExists) {
+			t.Errorf("outcome with another fingerprint replaced the pending entry: %v", err)
+		}
+		llmKind := entry("run-1", 4)
+		llmKind.Kind, llmKind.Tool = harnesscore.EntryLLMCall, nil
+		if err := j.Put(ctx, llmKind); !errors.Is(err, harnesscore.ErrEntryExists) {
+			t.Errorf("outcome of another kind replaced the pending entry: %v", err)
+		}
+		done := entry("run-1", 4)
+		if err := j.Put(ctx, done); err != nil {
+			t.Fatalf("outcome did not replace the pending entry: %v", err)
+		}
+		got, _, err := j.Get(ctx, "run-1", 4)
+		if err != nil || got.Pending || got.Tool.Content != "result 4" {
+			t.Errorf("entry = %+v, %v", got, err)
+		}
+		if err := j.Put(ctx, done); !errors.Is(err, harnesscore.ErrEntryExists) {
+			t.Errorf("an outcome was overwritten: %v", err)
+		}
+	})
+
+	t.Run("one of two racing outcomes replaces a pending entry", func(t *testing.T) {
+		j := newJournal(t)
+		pending := entry("run-1", 0)
+		pending.Pending = true
+		if err := j.Put(ctx, pending); err != nil {
+			t.Fatal(err)
+		}
+		const n = 8
+		errs := make([]error, n)
+		var wg sync.WaitGroup
+		for i := range n {
+			wg.Go(func() { errs[i] = j.Put(ctx, entry("run-1", 0)) })
+		}
+		wg.Wait()
+		wins := 0
+		for _, err := range errs {
+			if err == nil {
+				wins++
+			}
+		}
+		if wins != 1 {
+			t.Errorf("%d of %d outcomes were written, want exactly 1", wins, n)
+		}
+	})
+
 	t.Run("keyed by run and position", func(t *testing.T) {
 		j := newJournal(t)
 		for _, e := range []harnesscore.Entry{entry("run-a", 0), entry("run-a", 1), entry("run-b", 0)} {

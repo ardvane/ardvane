@@ -95,7 +95,8 @@ func (s *Store) Get(ctx context.Context, runID string, seq int) (harnesscore.Ent
 	return e, true, nil
 }
 
-// Put stores e unless its position is taken.
+// Put stores e unless its position is taken (a pending entry may be
+// replaced once by its outcome).
 func (s *Store) Put(ctx context.Context, e harnesscore.Entry) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -110,8 +111,15 @@ func (s *Store) Put(ctx context.Context, e harnesscore.Entry) error {
 	k := journalKey{e.RunID, e.Seq}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.journal[k]; ok {
-		return fmt.Errorf("%w: run %s seq %d", harnesscore.ErrEntryExists, e.RunID, e.Seq)
+	if old, ok := s.journal[k]; ok {
+		var prev harnesscore.Entry
+		if err := json.Unmarshal(old, &prev); err != nil {
+			return fmt.Errorf("memstore: decode journal entry: %w", err)
+		}
+		// Only a pending entry may be replaced, by the outcome of that call.
+		if !prev.Pending || e.Pending || prev.Kind != e.Kind || prev.Fingerprint != e.Fingerprint {
+			return fmt.Errorf("%w: run %s seq %d", harnesscore.ErrEntryExists, e.RunID, e.Seq)
+		}
 	}
 	s.journal[k] = data
 	return nil

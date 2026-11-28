@@ -27,6 +27,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - `store/memstore` (in-memory checkpoints and journal) and `harnesstest`, conformance suites that any host store must pass.
 - Schemas `checkpoint.v1.json`, `journal_entry.v1.json` and `event.v1.json`, with golden fixtures and a test that the engine's real output matches them.
 - Boundary check: no exported package-level variables except sentinel errors (no global mutable state).
+- Approvals and in-doubt calls (ADR-0004): destructive calls (and tools of unknown risk) need an `Approver`, which approves or rejects inline or suspends the run until `Engine.Decide`; decisions are stored with the run. Every tool call gets an idempotency key (`{run_id}-{seq}`, also sent to MCP servers in `_meta`). Write and destructive calls are journaled as started before they run, so a call cut off by a crash is noticed on resume: it runs again only if it is a read or its tool is `Idempotent`, otherwise the model is told its outcome is unknown.
 - Fuzz tests for every adapter's reply parsing (arbitrary status and body through the real `Chat` path) and for the Gemini schema cleaner; `make fuzz`. Dependabot for Go modules and GitHub Actions.
 - Minimum Go is 1.27.4, so harnesscore can't be built with a Go that lacks the current standard-library security fixes.
 - Opt-in live tests (`go test -tags=live ./llm/`), skipped unless a provider key is set or Ollama is running.

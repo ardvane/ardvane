@@ -20,7 +20,8 @@ type run struct {
 	started  time.Time
 	offered  []tools.Def
 	llmTools []llm.Tool
-	risk     map[string]tools.Risk
+	risk     map[string]tools.Risk // effective risk of each offered tool
+	repeat   map[string]bool       // offered tools that are Idempotent
 }
 
 func (r *run) loop(ctx context.Context) (State, error) {
@@ -35,6 +36,13 @@ func (r *run) loop(ctx context.Context) (State, error) {
 		// a crash, a run resumes here; the journal keeps finished calls from
 		// running twice.
 		if calls := r.pendingCalls(); len(calls) > 0 {
+			suspend, err := r.approve(ctx, calls)
+			if err != nil {
+				return r.stop(ctx, err)
+			}
+			if suspend {
+				return r.suspend(ctx)
+			}
 			fault := r.toolStep(ctx, calls)
 			// Save before acting on a fault: the results are what happened.
 			if err := r.save(ctx); err != nil {
@@ -105,6 +113,7 @@ func (r *run) listTools(ctx context.Context) error {
 		return &RunError{Kind: FailTools, Message: fmt.Sprintf("listing tools: %v", err)}
 	}
 	r.risk = make(map[string]tools.Risk, len(defs))
+	r.repeat = make(map[string]bool, len(defs))
 	for _, d := range defs {
 		if err := tools.ValidateName(d.Name); err != nil {
 			return &RunError{Kind: FailTools, Message: err.Error()}
@@ -112,6 +121,7 @@ func (r *run) listTools(ctx context.Context) error {
 		r.offered = append(r.offered, d)
 		r.llmTools = append(r.llmTools, d.LLM())
 		r.risk[d.Name] = d.Risk.Effective()
+		r.repeat[d.Name] = d.Idempotent
 	}
 	check := llm.Request{Model: r.st.Model, Messages: []llm.Message{llm.UserText("-")}, Tools: r.llmTools}
 	if err := check.Validate(); err != nil {
@@ -226,10 +236,13 @@ func (r *run) chat(ctx context.Context, req llm.Request) (llm.Response, int, err
 	}
 }
 
-// toolStep runs one turn's tool calls and appends their results. Each call
-// is journaled as soon as it returns, so a crash mid-batch never repeats
-// a finished call. The returned error, if any, should fail the run after
-// the results are saved.
+// toolStep runs one turn's tool calls and appends their results; rejected
+// calls get a rejection instead of running. Each call is journaled as soon
+// as it returns, so a crash mid-batch never repeats a finished call, and a
+// write or destructive call is journaled as started before it runs, so a
+// crash during the call is noticed on resume (see the in-doubt rule in
+// Resume). The returned error, if any, should fail the run after the
+// results are saved.
 func (r *run) toolStep(ctx context.Context, calls []llm.ToolCall) *RunError {
 	base := r.st.Seq
 	seqOf := make(map[string]int, len(calls))
@@ -239,6 +252,7 @@ func (r *run) toolStep(ctx context.Context, calls []llm.ToolCall) *RunError {
 	var (
 		mu       sync.Mutex
 		replayed = make(map[string]bool)
+		inDoubt  = make(map[string]bool)
 		fault    *RunError
 	)
 	setFault := func(re *RunError) {
@@ -252,6 +266,7 @@ func (r *run) toolStep(ctx context.Context, calls []llm.ToolCall) *RunError {
 	journal := func(next tools.CallFunc) tools.CallFunc {
 		return func(cctx context.Context, req tools.Request) (tools.Result, error) {
 			seq := seqOf[req.Call.ID]
+			req.IdempotencyKey = idempotencyKey(r.st.RunID, seq)
 			fp := toolFingerprint(req.Call.Name, req.Call.Arguments)
 			ent, found, err := r.e.store.Get(cctx, r.st.RunID, seq)
 			if err != nil {
@@ -266,13 +281,45 @@ func (r *run) toolStep(ctx context.Context, calls []llm.ToolCall) *RunError {
 					setFault(re)
 					return tools.Result{}, re
 				}
-				mu.Lock()
-				replayed[req.Call.ID] = true
-				mu.Unlock()
-				if ent.Tool.Error != "" {
-					return tools.Result{}, errors.New(ent.Tool.Error)
+				if !ent.Pending {
+					mu.Lock()
+					replayed[req.Call.ID] = true
+					mu.Unlock()
+					if ent.Tool.Error != "" {
+						return tools.Result{}, errors.New(ent.Tool.Error)
+					}
+					return tools.Result{Content: ent.Tool.Content, IsError: ent.Tool.IsError}, nil
 				}
-				return tools.Result{Content: ent.Tool.Content, IsError: ent.Tool.IsError}, nil
+				// Started but never finished: the process stopped during the
+				// call, so its effect is unknown. Only a read or an
+				// idempotent tool (same key, no second effect) may run again.
+				if r.risk[req.Call.Name] != tools.RiskRead && !r.repeat[req.Call.Name] {
+					res := tools.Result{IsError: true, Content: fmt.Sprintf("The outcome of %s is unknown: the run was interrupted while "+
+						"this call was in progress, so it may or may not have taken effect. It was not run again, to avoid doing it twice. "+
+						"Check whether it took effect before trying again.", req.Call.Name)}
+					mu.Lock()
+					inDoubt[req.Call.ID] = true
+					mu.Unlock()
+					e := Entry{
+						SchemaVersion: JournalSchemaVersion, RunID: r.st.RunID, Seq: seq, Kind: EntryToolCall, Fingerprint: fp,
+						Time: time.Now().UTC(), Tool: &ToolEntry{CallID: req.Call.ID, Name: req.Call.Name, Content: res.Content, IsError: true, InDoubt: true},
+					}
+					if perr := r.put(cctx, e); perr != nil {
+						setFault(&RunError{Kind: FailStore, Message: perr.Error()})
+					}
+					return res, nil
+				}
+			} else if r.risk[req.Call.Name] != tools.RiskRead {
+				// Record the intent first, so a crash during the call is
+				// noticed. If that fails, don't run it.
+				e := Entry{
+					SchemaVersion: JournalSchemaVersion, RunID: r.st.RunID, Seq: seq, Kind: EntryToolCall, Fingerprint: fp,
+					Pending: true, Time: time.Now().UTC(), Tool: &ToolEntry{CallID: req.Call.ID, Name: req.Call.Name},
+				}
+				if perr := r.put(cctx, e); perr != nil {
+					setFault(&RunError{Kind: FailStore, Message: perr.Error()})
+					return tools.Result{}, perr
+				}
 			}
 			start := time.Now()
 			res, err := next(cctx, req)
@@ -308,16 +355,24 @@ func (r *run) toolStep(ctx context.Context, calls []llm.ToolCall) *RunError {
 	if src == nil {
 		src = emptySource{}
 	}
+	results := make(map[string]llm.ToolResult, len(calls))
+	var runnable []llm.ToolCall
+	for _, c := range calls {
+		if d, ok := r.st.Approvals[c.ID]; ok && d.Verdict == VerdictReject {
+			results[c.ID] = rejected(c, d)
+			continue
+		}
+		runnable = append(runnable, c)
+	}
 	ics := append([]tools.Interceptor{journal, limit}, r.e.interceptors...)
-	outcomes := tools.NewExecutor(src, tools.WithInterceptors(ics...)).Run(ctx, r.offered, calls)
+	outcomes := tools.NewExecutor(src, tools.WithInterceptors(ics...)).Run(ctx, r.offered, runnable)
 
-	parts := make([]llm.Part, 0, len(outcomes))
 	for _, o := range outcomes {
-		parts = append(parts, llm.ToolResultPart(o.Result))
+		results[o.Call.ID] = o.Result
 		seq := seqOf[o.Call.ID]
 		info := &ToolInfo{
 			Seq: seq, CallID: o.Call.ID, Name: o.Call.Name, Risk: r.risk[o.Call.Name],
-			IsError: o.Result.IsError, Replayed: replayed[o.Call.ID],
+			IsError: o.Result.IsError, Replayed: replayed[o.Call.ID], InDoubt: inDoubt[o.Call.ID],
 		}
 		if o.Err != nil {
 			info.Error = o.Err.Error()
@@ -328,9 +383,23 @@ func (r *run) toolStep(ctx context.Context, calls []llm.ToolCall) *RunError {
 			Start: end.Add(-o.Duration).UTC(), DurationMS: o.Duration.Milliseconds(),
 		}})
 	}
+	parts := make([]llm.Part, 0, len(calls))
+	for _, c := range calls {
+		parts = append(parts, llm.ToolResultPart(results[c.ID]))
+	}
 	r.st.Messages = append(r.st.Messages, llm.Message{Role: llm.RoleTool, Parts: parts})
 	r.st.Seq += len(calls)
 	return fault
+}
+
+// suspend saves the run as waiting for approval decisions.
+func (r *run) suspend(ctx context.Context) (State, error) {
+	r.st.Status = StatusSuspended
+	if err := r.save(ctx); err != nil {
+		return r.st, err
+	}
+	r.end(EventRunSuspended)
+	return r.st, ErrSuspended
 }
 
 func (r *run) complete(ctx context.Context, output string) (State, error) {

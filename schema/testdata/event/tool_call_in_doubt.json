@@ -1,0 +1,1 @@
+{"schema_version":1,"type":"tool_call","run_id":"run-1","time":"2026-01-02T03:04:05Z","span":{"id":"tool-1","parent_id":"run-1","start":"2026-01-02T03:04:05Z","duration_ms":0},"tool":{"seq":1,"call_id":"call_1","name":"refund","risk":"destructive","is_error":true,"in_doubt":true}}
