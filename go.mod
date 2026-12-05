@@ -3,7 +3,7 @@ module github.com/harnesscore/harnesscore
 go 1.27.4
 
 require (
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 )
 
