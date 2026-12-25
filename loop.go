@@ -265,7 +265,7 @@ func (r *run) modelStep(ctx context.Context) (llm.Response, error) {
 func (r *run) chat(ctx context.Context, req llm.Request) (llm.Response, int, error) {
 	p := r.e.retry
 	for attempt := 1; ; attempt++ {
-		resp, err := r.e.client.Chat(ctx, req)
+		resp, err := r.call(ctx, req)
 		if err == nil {
 			return resp, attempt, nil
 		}
@@ -282,6 +282,20 @@ func (r *run) chat(ctx context.Context, req llm.Request) (llm.Response, int, err
 			return llm.Response{}, attempt, err
 		}
 	}
+}
+
+// call makes one provider call within the engine's model timeout. Running
+// out of that time is reported as an llm timeout, whatever error the client
+// returned, so the retry policy treats it the same for every client.
+func (r *run) call(ctx context.Context, req llm.Request) (llm.Response, error) {
+	cctx, cancel := context.WithTimeout(ctx, r.e.modelTimeout)
+	defer cancel()
+	resp, err := r.e.client.Chat(cctx, req)
+	if err != nil && ctx.Err() == nil && errors.Is(cctx.Err(), context.DeadlineExceeded) {
+		return llm.Response{}, &llm.Error{Kind: llm.ErrTimeout, Message: fmt.Sprintf(
+			"no reply within %s (see WithModelTimeout)", r.e.modelTimeout), Err: err}
+	}
+	return resp, err
 }
 
 // toolStep runs one turn's tool calls and appends their results; rejected

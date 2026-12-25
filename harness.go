@@ -19,6 +19,12 @@ import (
 // RunSpec sets a limit.
 const DefaultMaxTurns = 50
 
+// DefaultModelTimeout bounds one provider call when the Engine sets no other
+// limit (WithModelTimeout). It is generous because a long reply from a
+// reasoning model can take minutes; its job is to end calls that would
+// otherwise wait forever on a provider that stopped answering.
+const DefaultModelTimeout = 10 * time.Minute
+
 // storeTimeout bounds checkpoint and journal writes. They run even after the
 // run's context ends, because losing a record of something that happened is
 // worse than finishing a little late.
@@ -46,6 +52,7 @@ type Engine struct {
 	retry        RetryPolicy
 	logger       *slog.Logger
 	maxTurns     int
+	modelTimeout time.Duration
 	interceptors []tools.Interceptor
 	approver     Approver
 	approvalFor  []tools.Risk
@@ -78,6 +85,12 @@ func WithRetry(p RetryPolicy) Option { return func(e *Engine) { e.retry = p } }
 // WithLogger sets where failures are logged (default slog.Default()).
 func WithLogger(l *slog.Logger) Option { return func(e *Engine) { e.logger = l } }
 
+// WithModelTimeout bounds each provider call, retries included one by one
+// (default DefaultModelTimeout). A call that runs out of time counts as a
+// timeout, which the retry policy retries. It must be positive: a provider
+// that stops answering must never hang a run.
+func WithModelTimeout(d time.Duration) Option { return func(e *Engine) { e.modelTimeout = d } }
+
 // WithMaxTurns sets the default turn limit for runs that don't set one.
 func WithMaxTurns(n int) Option { return func(e *Engine) { e.maxTurns = n } }
 
@@ -89,7 +102,8 @@ func WithToolInterceptors(in ...tools.Interceptor) Option {
 }
 
 // New returns an Engine that calls models with client and keeps
-// checkpoints and the journal in store (store/memstore for in-memory).
+// checkpoints and the journal in store (store/memstore in memory,
+// store/filestore on disk).
 func New(client llm.Client, store Store, opts ...Option) (*Engine, error) {
 	if client == nil {
 		return nil, errors.New("harnesscore: New needs an llm.Client")
@@ -98,17 +112,18 @@ func New(client llm.Client, store Store, opts ...Option) (*Engine, error) {
 		return nil, errors.New("harnesscore: New needs a Store (memstore.New() keeps runs in memory)")
 	}
 	e := &Engine{
-		client:      client,
-		store:       store,
-		sink:        nopSink{},
-		limiter:     noLimiter{},
-		retry:       DefaultRetryPolicy(),
-		logger:      slog.Default(),
-		maxTurns:    DefaultMaxTurns,
-		approvalFor: []tools.Risk{tools.RiskDestructive},
-		stuck:       DefaultStuckPolicy(),
-		maxFixes:    DefaultMaxFixes,
-		active:      make(map[string]context.CancelCauseFunc),
+		client:       client,
+		store:        store,
+		sink:         nopSink{},
+		limiter:      noLimiter{},
+		retry:        DefaultRetryPolicy(),
+		logger:       slog.Default(),
+		maxTurns:     DefaultMaxTurns,
+		modelTimeout: DefaultModelTimeout,
+		approvalFor:  []tools.Risk{tools.RiskDestructive},
+		stuck:        DefaultStuckPolicy(),
+		maxFixes:     DefaultMaxFixes,
+		active:       make(map[string]context.CancelCauseFunc),
 	}
 	for _, o := range opts {
 		o(e)
@@ -131,6 +146,9 @@ func New(client llm.Client, store Store, opts ...Option) (*Engine, error) {
 	}
 	if e.stuck.Warn < 0 || e.stuck.Fail < 0 {
 		return nil, errors.New("harnesscore: WithStuckPolicy: counts must not be negative")
+	}
+	if e.modelTimeout <= 0 {
+		return nil, errors.New("harnesscore: WithModelTimeout must be positive")
 	}
 	if e.maxFixes < 0 {
 		return nil, errors.New("harnesscore: WithMaxFixes must not be negative")

@@ -83,7 +83,7 @@ type Journal interface {
 }
 
 // Store is where an Engine keeps checkpoints and the journal.
-// store/memstore is the in-memory implementation.
+// store/memstore keeps them in memory and store/filestore on disk.
 type Store interface {
 	Checkpointer
 	Journal
