@@ -1,0 +1,1 @@
+{"schema_version":1,"name":"plain-answer","input":"Say hello.","expect":{"output_contains":["hello"]}}

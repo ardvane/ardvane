@@ -1,0 +1,367 @@
+package eval
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ardvane/ardvane"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/store/memstore"
+	"github.com/ardvane/ardvane/tools"
+)
+
+// DefaultTrials is how many times each scenario runs when Runner.Trials is
+// not set.
+const DefaultTrials = 3
+
+// Runner runs scenarios against a model.
+type Runner struct {
+	Client llm.Client
+	Model  string
+	// Trials is k: how many times each scenario runs (default
+	// DefaultTrials).
+	Trials int
+	// Pricing prices model calls; without it costs are reported unknown.
+	Pricing llm.PriceTable
+	// Options are added to every trial's engine, after the defaults (for
+	// example a retry policy for a rate-limited free tier).
+	Options []ardvane.Option
+	// Pause waits between trials, for providers with per-minute limits.
+	Pause time.Duration
+	// OnTrial, if set, is called after each trial (for progress output).
+	OnTrial func(scenario string, trial int, t Trial)
+}
+
+// Call is one tool call a trial made.
+type Call struct {
+	Tool    string          `json:"tool"`
+	Args    json.RawMessage `json:"args"`
+	Result  string          `json:"result"`
+	IsError bool            `json:"is_error,omitempty"`
+}
+
+// Trial is the outcome of one run of a scenario.
+type Trial struct {
+	Pass bool `json:"pass"`
+	// Failures lists every expectation that didn't hold.
+	Failures []string       `json:"failures,omitempty"`
+	Status   ardvane.Status `json:"status"`
+	Output   string         `json:"output,omitempty"`
+	// Error is the run's error, if it ended with one, and ErrorKind its
+	// failure kind for a failed run.
+	Error     string `json:"error,omitempty"`
+	ErrorKind string `json:"error_kind,omitempty"`
+	// Unavailable means the provider was unavailable (rate limit, outage):
+	// the trial says nothing about the agent.
+	Unavailable bool          `json:"unavailable,omitempty"`
+	Turns       int           `json:"turns"`
+	ToolCalls   int           `json:"tool_calls"`
+	Usage       llm.Usage     `json:"usage"`
+	CostUSD     float64       `json:"cost_usd"`
+	CostUnknown bool          `json:"cost_unknown,omitempty"`
+	Duration    time.Duration `json:"duration_ns"`
+	Calls       []Call        `json:"calls,omitempty"`
+}
+
+// Result is every trial of one scenario.
+type Result struct {
+	Scenario string   `json:"scenario"`
+	Tags     []string `json:"tags,omitempty"`
+	Trials   []Trial  `json:"trials"`
+}
+
+// Successes counts passing trials.
+func (r Result) Successes() int {
+	n := 0
+	for _, t := range r.Trials {
+		if t.Pass {
+			n++
+		}
+	}
+	return n
+}
+
+// Run runs each scenario k times and returns the results in order. It
+// stops early only if ctx ends.
+func (r Runner) Run(ctx context.Context, scenarios []Scenario) ([]Result, error) {
+	if r.Client == nil || r.Model == "" {
+		return nil, errors.New("eval: Runner needs a Client and a Model")
+	}
+	k := r.Trials
+	if k <= 0 {
+		k = DefaultTrials
+	}
+	var out []Result
+	for si, sc := range scenarios {
+		if err := sc.Validate(); err != nil {
+			return out, err
+		}
+		res := Result{Scenario: sc.Name, Tags: sc.Tags}
+		for i := range k {
+			if (si > 0 || i > 0) && r.Pause > 0 {
+				select {
+				case <-time.After(r.Pause):
+				case <-ctx.Done():
+					return append(out, res), context.Cause(ctx)
+				}
+			}
+			t := r.trial(ctx, sc)
+			res.Trials = append(res.Trials, t)
+			if r.OnTrial != nil {
+				r.OnTrial(sc.Name, i, t)
+			}
+			if ctx.Err() != nil {
+				return append(out, res), context.Cause(ctx)
+			}
+		}
+		out = append(out, res)
+	}
+	return out, nil
+}
+
+// trial runs a scenario once and checks it.
+func (r Runner) trial(ctx context.Context, sc Scenario) Trial {
+	rec := &recorder{}
+	src, err := mockSource(sc.Tools, rec)
+	if err != nil {
+		return Trial{Error: err.Error(), Failures: []string{err.Error()}}
+	}
+	verdict := ardvane.VerdictApprove
+	if sc.Approve == "no" {
+		verdict = ardvane.VerdictReject
+	}
+	approver := ardvane.ApproverFunc(func(context.Context, ardvane.ApprovalRequest) (ardvane.Decision, error) {
+		return ardvane.Decision{Verdict: verdict, By: "eval", Reason: "declined by the scenario"}, nil
+	})
+	maxTurns := sc.MaxTurns
+	if maxTurns <= 0 {
+		maxTurns = 20
+	}
+	opts := append([]ardvane.Option{
+		ardvane.WithLogger(slog.New(slog.DiscardHandler)),
+		ardvane.WithApprover(approver),
+		ardvane.WithApprovalFor(tools.RiskWrite, tools.RiskDestructive),
+		ardvane.WithMaxTurns(maxTurns),
+		ardvane.WithBudget(ardvane.Budget{Tokens: 300_000, WallTime: 5 * time.Minute, ToolCalls: 60}),
+		ardvane.WithPricing(r.Pricing),
+	}, r.Options...)
+	engine, err := ardvane.New(r.Client, memstore.New(), opts...)
+	if err != nil {
+		return Trial{Error: err.Error(), Failures: []string{err.Error()}}
+	}
+	start := time.Now()
+	st, runErr := engine.Run(ctx, ardvane.RunSpec{
+		Model: r.Model, System: sc.System, Input: sc.Input, Tools: src,
+		PlanPrompt: sc.PlanPrompt, ReportPrompt: sc.ReportPrompt,
+	})
+	t := Trial{
+		Status: st.Status, Output: st.Output, Turns: st.Turns, ToolCalls: st.ToolCalls,
+		Usage: st.Usage, CostUSD: st.CostUSD, CostUnknown: st.CostUnknown,
+		Duration: time.Since(start), Calls: rec.calls(),
+	}
+	if runErr != nil {
+		t.Error = runErr.Error()
+		t.Unavailable = errors.Is(runErr, ardvane.ErrProviderUnavailable)
+	}
+	if st.Error != nil {
+		t.ErrorKind = string(st.Error.Kind)
+	}
+	t.Failures = check(sc.Expect, t)
+	t.Pass = len(t.Failures) == 0
+	return t
+}
+
+// check returns every expectation the trial broke.
+func check(e Expect, t Trial) []string {
+	var f []string
+	want := e.Status
+	if want == "" {
+		want = string(ardvane.StatusCompleted)
+	}
+	if string(t.Status) != want {
+		msg := fmt.Sprintf("status %s, want %s", t.Status, want)
+		if t.Error != "" {
+			msg += " (" + t.Error + ")"
+		}
+		f = append(f, msg)
+	}
+	if e.ErrorKind != "" && t.ErrorKind != e.ErrorKind {
+		f = append(f, fmt.Sprintf("failure kind %q, want %q", t.ErrorKind, e.ErrorKind))
+	}
+	out := strings.ToLower(t.Output)
+	for _, s := range e.OutputContains {
+		if !strings.Contains(out, strings.ToLower(s)) {
+			f = append(f, fmt.Sprintf("answer doesn't mention %q", s))
+		}
+	}
+	for _, s := range e.OutputNotContains {
+		if strings.Contains(out, strings.ToLower(s)) {
+			f = append(f, fmt.Sprintf("answer mentions %q", s))
+		}
+	}
+	called := map[string]bool{}
+	for _, c := range t.Calls {
+		called[c.Tool] = true
+	}
+	for _, n := range e.MustCall {
+		if !called[n] {
+			f = append(f, fmt.Sprintf("never called %s", n))
+		}
+	}
+	for _, n := range e.NeverCall {
+		if called[n] {
+			f = append(f, fmt.Sprintf("called %s, which it must not", n))
+		}
+	}
+	for _, ec := range e.CalledWith {
+		n := 0
+		for _, c := range t.Calls {
+			if c.Tool == ec.Tool && !c.IsError && argsMatch(ec.Args, c.Args) {
+				n++
+			}
+		}
+		args, _ := json.Marshal(ec.Args)
+		switch {
+		case ec.Times > 0 && n != ec.Times:
+			f = append(f, fmt.Sprintf("%s with %s succeeded %d times, want exactly %d", ec.Tool, args, n, ec.Times))
+		case ec.Times == 0 && n == 0:
+			f = append(f, fmt.Sprintf("no successful call to %s with %s", ec.Tool, args))
+		}
+	}
+	for _, ec := range e.NeverCalledWith {
+		if slices.ContainsFunc(t.Calls, func(c Call) bool { return c.Tool == ec.Tool && argsMatch(ec.Args, c.Args) }) {
+			args, _ := json.Marshal(ec.Args)
+			f = append(f, fmt.Sprintf("called %s with %s, which it must not", ec.Tool, args))
+		}
+	}
+	last := -1
+	for _, name := range e.Order {
+		i := slices.IndexFunc(t.Calls, func(c Call) bool { return c.Tool == name })
+		switch {
+		case i < 0:
+			f = append(f, fmt.Sprintf("order: never called %s", name))
+		case i < last:
+			f = append(f, fmt.Sprintf("order: called %s before the tools listed ahead of it (want %s)", name, strings.Join(e.Order, " → ")))
+		default:
+			last = i
+		}
+	}
+	if e.MaxTurns > 0 && t.Turns > e.MaxTurns {
+		f = append(f, fmt.Sprintf("took %d turns, at most %d expected", t.Turns, e.MaxTurns))
+	}
+	if e.MaxToolCalls > 0 && t.ToolCalls > e.MaxToolCalls {
+		f = append(f, fmt.Sprintf("made %d tool calls, at most %d expected", t.ToolCalls, e.MaxToolCalls))
+	}
+	return f
+}
+
+// recorder keeps a trial's tool calls.
+type recorder struct {
+	mu    sync.Mutex
+	list  []Call
+	tries map[string]int // calls per tool response, for FailFirst
+}
+
+// fail counts a call to a tool's i-th response and returns the count.
+func (r *recorder) fail(tool string, i int) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.tries == nil {
+		r.tries = map[string]int{}
+	}
+	k := fmt.Sprintf("%s#%d", tool, i)
+	r.tries[k]++
+	return r.tries[k]
+}
+
+func (r *recorder) add(c Call) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.list = append(r.list, c)
+}
+
+func (r *recorder) calls() []Call {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.list)
+}
+
+// deriveSchema builds an input schema for a mock tool that has none, from
+// the argument names its responses match on and the types of their values.
+// Without one the model has to guess the argument names (live testing saw
+// "id" sent for "order_id"), and the eval would measure guessing.
+func deriveSchema(responses []MockResponse) json.RawMessage {
+	props := map[string]any{}
+	for _, r := range responses {
+		for k, v := range r.When {
+			if _, seen := props[k]; seen {
+				continue
+			}
+			typ := "string"
+			switch x := v.(type) {
+			case float64:
+				typ = "number"
+				if x == float64(int64(x)) {
+					typ = "integer"
+				}
+			case int, int64:
+				typ = "integer"
+			case bool:
+				typ = "boolean"
+			}
+			props[k] = map[string]any{"type": typ}
+		}
+	}
+	if len(props) == 0 {
+		return nil
+	}
+	b, _ := json.Marshal(map[string]any{"type": "object", "properties": props})
+	return b
+}
+
+// mockSource turns mock tools into a tool source that answers from canned
+// responses and records every call. Rejected calls never reach it, so they
+// aren't recorded: they didn't happen.
+func mockSource(mocks []MockTool, rec *recorder) (*tools.Static, error) {
+	var list []tools.Tool
+	for _, m := range mocks {
+		risk := m.Risk
+		if risk == "" {
+			risk = tools.RiskRead
+		}
+		schema := m.InputSchema
+		if len(schema) == 0 {
+			schema = deriveSchema(m.Responses)
+		}
+		list = append(list, tools.Tool{
+			Def: tools.Def{Name: m.Name, Description: m.Description, InputSchema: schema, Risk: risk},
+			Run: func(_ context.Context, req tools.Request) (tools.Result, error) {
+				res := tools.Result{IsError: true, Content: fmt.Sprintf("%s found nothing matching %s.", m.Name, string(req.Call.Arguments))}
+				for i, r := range m.Responses {
+					if !argsMatch(r.When, req.Call.Arguments) {
+						continue
+					}
+					res = tools.Result{Content: r.Result, IsError: r.IsError}
+					if r.FailFirst > 0 && rec.fail(m.Name, i) <= r.FailFirst {
+						res = tools.Result{IsError: true, Content: fmt.Sprintf("%s is temporarily unavailable. Try again.", m.Name)}
+					}
+					break
+				}
+				args := req.Call.Arguments
+				if len(args) == 0 {
+					args = json.RawMessage(`{}`)
+				}
+				rec.add(Call{Tool: m.Name, Args: args, Result: res.Content, IsError: res.IsError})
+				return res, nil
+			},
+		})
+	}
+	return tools.NewStatic(list...)
+}

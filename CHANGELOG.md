@@ -5,6 +5,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ## [Unreleased]
 
 ### Added
+- `eval` (M1): scenarios (`schema/scenario.v1.json`): a task, mock tools that answer from canned responses and record every call, tags naming the capabilities tested, optional plan and report stages, and expectations on the outcome and the trajectory: status and failure kind, answer text, tools that must or must never be called (attempts), effects that must happen with given arguments, exactly N times if set (successful calls only), calls that must never be attempted with given arguments, and the order of first calls, plus turn and tool-call limits. Mock responses can fail the first N calls to test recovery, and a mock tool without an input schema gets one derived from the arguments its responses match on (live testing showed models guessing argument names otherwise). A k-trial `Runner` and a `Report` with success rate, pass^k and pass@k (unbiased estimators), turns, tool calls, tokens, cost and cache-hit rate; results are broken down by tag, so a weak capability stands out; trials lost to the provider are flagged instead of counted as agent failures. Study notes in `docs/learn/evals.md`.
 - Contribution flow: branches named `feature/`, `bugfix/`, `fix/`, `docs/`, `chore/` or `release/` (checked by a `branch-name` workflow), a pull request template, and a "Branches and pull requests" guide in CONTRIBUTING.
 
 ## [0.1.0] - 2026-12-25

@@ -14,6 +14,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/ardvane/ardvane"
+	"github.com/ardvane/ardvane/eval"
 	"github.com/ardvane/ardvane/llm"
 	"github.com/ardvane/ardvane/llm/llmtest"
 	"github.com/ardvane/ardvane/schema"
@@ -90,6 +91,7 @@ func TestGoldenFixtures(t *testing.T) {
 		{"checkpoint.v1.json", "checkpoint", func() any { return new(ardvane.Checkpoint) }},
 		{"journal_entry.v1.json", "journal_entry", func() any { return new(ardvane.Entry) }},
 		{"event.v1.json", "event", func() any { return new(ardvane.Event) }},
+		{"scenario.v1.json", "scenario", func() any { return new(eval.Scenario) }},
 	}
 	for _, c := range cases {
 		sch := compileSchema(t, c.schema)
