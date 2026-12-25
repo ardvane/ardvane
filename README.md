@@ -45,7 +45,7 @@ harnesscore run --continue "Where is the config loaded?"
 harnesscore sessions
 ```
 
-The agent can read the project's files (not `.env` files, keys, `.git` or `.harnesscore`); it can't change files or run commands yet. Sessions are kept in `.harnesscore/sessions`, which is git-ignored. The library's smallest use is [`examples/minimal`](examples/minimal/main.go).
+The agent can read the project's files (not `.env` files, keys, `.git` or `.harnesscore`); it can't change files or run commands yet. Sessions are kept in `.harnesscore/sessions`, which is git-ignored. The library's smallest use is [`examples/minimal`](examples/minimal/main.go); [`examples/support-agent`](examples/support-agent/main.go) is a fuller agent (approvals, refunds that can't be paid twice, a reply policy).
 
 ## Development
 
