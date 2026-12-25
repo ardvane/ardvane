@@ -25,6 +25,7 @@ const (
 	exitFailed    = 1   // the run failed, or the command couldn't do its job
 	exitUsage     = 2   // bad command line
 	exitSuspended = 3   // the run is waiting for an approval
+	exitLater     = 4   // the provider is unavailable for now; the run is saved and resumable
 	exitCancelled = 130 // stopped with Ctrl-C; resumable
 )
 

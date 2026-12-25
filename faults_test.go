@@ -164,17 +164,20 @@ func TestFaultRateLimitHonoursRetryAfter(t *testing.T) {
 	}
 }
 
-func TestFaultRetryAfterLongerThanMaxDelayFailsAtOnce(t *testing.T) {
-	p, client := newFakeProvider(t, replyStatus(429, "Retry-After", "120"))
+func TestFaultRetryAfterLongerThanMaxDelayStopsAtOnce(t *testing.T) {
+	p, client := newFakeProvider(t, replyStatus(429, "Retry-After", "120"), replyText("ok"))
 	e, _ := faultEngine(t, client) // fastRetry: MaxDelay 5ms
 	start := time.Now()
 	st, err := e.Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x"})
-	re := failKind(t, err, harnesscore.FailModel)
-	if re.ModelErrorKind != llm.ErrRateLimit || len(p.requests()) != 1 || time.Since(start) > 2*time.Second {
-		t.Errorf("kind %s, requests %d, took %s", re.ModelErrorKind, len(p.requests()), time.Since(start))
+	if !errors.Is(err, harnesscore.ErrProviderUnavailable) || llm.KindOf(err) != llm.ErrRateLimit || len(p.requests()) != 1 || time.Since(start) > 2*time.Second {
+		t.Errorf("%v, requests %d, took %s", err, len(p.requests()), time.Since(start))
 	}
-	if st.Status != harnesscore.StatusFailed {
+	// The run waits, saved, until the provider is back.
+	if st.Status != harnesscore.StatusRunning {
 		t.Errorf("status %s", st.Status)
+	}
+	if st, err := e.Resume(context.Background(), st.RunID, nil); err != nil || st.Output != "ok" {
+		t.Errorf("resume: %v, %q", err, st.Output)
 	}
 }
 
@@ -187,16 +190,18 @@ func TestFaultServerErrorsAreRetried(t *testing.T) {
 	}
 }
 
-func TestFaultServerErrorsExhaustTheRetries(t *testing.T) {
-	p, client := newFakeProvider(t, replyStatus(500), replyStatus(502), replyStatus(500))
+func TestFaultServerErrorsLeaveTheRunResumable(t *testing.T) {
+	p, client := newFakeProvider(t, replyStatus(500), replyStatus(502), replyStatus(500), replyText("ok"))
 	e, rec := faultEngine(t, client)
 	st, err := e.Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x"})
-	re := failKind(t, err, harnesscore.FailModel)
-	if re.ModelErrorKind != llm.ErrServer || len(p.requests()) != 3 || fmt.Sprint(attempts(rec)) != "[3]" {
-		t.Errorf("kind %s, requests %d, attempts %v", re.ModelErrorKind, len(p.requests()), attempts(rec))
+	if !errors.Is(err, harnesscore.ErrProviderUnavailable) || llm.KindOf(err) != llm.ErrServer || len(p.requests()) != 3 || fmt.Sprint(attempts(rec)) != "[3]" {
+		t.Errorf("%v, requests %d, attempts %v", err, len(p.requests()), attempts(rec))
 	}
-	if st.Error == nil || st.Error.Kind != harnesscore.FailModel {
-		t.Errorf("stored error %+v", st.Error)
+	if st.Error != nil || st.Status != harnesscore.StatusRunning {
+		t.Errorf("status %s, error %+v: a server outage must not end the run", st.Status, st.Error)
+	}
+	if st, err := e.Resume(context.Background(), st.RunID, nil); err != nil || st.Output != "ok" {
+		t.Errorf("resume: %v, %q", err, st.Output)
 	}
 }
 
@@ -213,13 +218,12 @@ func TestFaultStalledProviderIsCutOffAndRetried(t *testing.T) {
 	}
 }
 
-func TestFaultProviderThatNeverAnswersFailsWithTimeout(t *testing.T) {
+func TestFaultProviderThatNeverAnswersStopsResumably(t *testing.T) {
 	_, client := newFakeProvider(t, stall, stall, stall)
 	e, _ := faultEngine(t, client, harnesscore.WithModelTimeout(50*time.Millisecond))
 	st, err := e.Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x"})
-	re := failKind(t, err, harnesscore.FailModel)
-	if re.ModelErrorKind != llm.ErrTimeout || st.Status != harnesscore.StatusFailed {
-		t.Errorf("kind %s, status %s", re.ModelErrorKind, st.Status)
+	if !errors.Is(err, harnesscore.ErrProviderUnavailable) || llm.KindOf(err) != llm.ErrTimeout || st.Status != harnesscore.StatusRunning {
+		t.Errorf("%v, status %s", err, st.Status)
 	}
 }
 

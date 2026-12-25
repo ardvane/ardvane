@@ -221,6 +221,15 @@ func (r *run) modelStep(ctx context.Context) (llm.Response, error) {
 			if ctx.Err() != nil {
 				return llm.Response{}, context.Cause(ctx)
 			}
+			if llm.IsRetryable(err) {
+				// The provider is down, overloaded or rate limited for now,
+				// and the retries ran out: that says nothing about the run,
+				// so it stays resumable instead of failing for good.
+				if serr := r.save(ctx); serr != nil {
+					return llm.Response{}, serr
+				}
+				return llm.Response{}, fmt.Errorf("%w (%s): %w", ErrProviderUnavailable, llm.KindOf(err), err)
+			}
 			return llm.Response{}, &RunError{Kind: FailModel, ModelErrorKind: llm.KindOf(err), Message: err.Error()}
 		}
 		// Journal before the reply is used.

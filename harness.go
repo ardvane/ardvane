@@ -35,6 +35,13 @@ var (
 	ErrRunActive = errors.New("harnesscore: run is already active")
 	// ErrCancelled is the cause of a run stopped by Engine.Cancel.
 	ErrCancelled = errors.New("harnesscore: run cancelled")
+	// ErrProviderUnavailable is returned by Run and Resume when a model call
+	// still fails after its retries with an error that should pass (rate
+	// limit, overload, timeout, server or network error). The run is saved
+	// as it was and can be resumed later; the provider's error is wrapped.
+	// Errors that won't pass by waiting (a bad key, an unknown model, no
+	// credit) fail the run with FailModel instead.
+	ErrProviderUnavailable = errors.New("harnesscore: the model provider is unavailable for now; resume the run later")
 )
 
 // Engine runs agents: it owns the loop of model calls and tool calls,
@@ -190,8 +197,10 @@ type RunSpec struct {
 
 // Run starts a run and drives it until it completes, fails or is
 // cancelled. It returns the final state. The error is a *RunError if the
-// run failed, the cancellation cause if it was cancelled, and any other
-// error if the run could not be started or saved.
+// run failed, the cancellation cause if it was cancelled,
+// ErrProviderUnavailable (wrapped) if the provider was unavailable after
+// retries, and any other error if the run could not be started or saved.
+// In the last three cases the run can be resumed.
 func (e *Engine) Run(ctx context.Context, spec RunSpec) (State, error) {
 	if spec.Model == "" {
 		return State{}, errors.New("harnesscore: RunSpec.Model is required")

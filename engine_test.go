@@ -464,10 +464,20 @@ func TestRetries(t *testing.T) {
 	})
 	t.Run("attempts per call are capped", func(t *testing.T) {
 		client := llmtest.NewScripted(llmtest.Fail(rate), llmtest.Fail(rate), llmtest.Fail(rate), text("never"))
-		_, err := newEngine(t, client, memstore.New()).Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x"})
-		var re *harnesscore.RunError
-		if !errors.As(err, &re) || re.ModelErrorKind != llm.ErrRateLimit || len(client.Requests()) != 3 {
+		store := memstore.New()
+		e := newEngine(t, client, store)
+		st, err := e.Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x"})
+		if !errors.Is(err, harnesscore.ErrProviderUnavailable) || llm.KindOf(err) != llm.ErrRateLimit || len(client.Requests()) != 3 {
 			t.Errorf("err = %v, calls %d", err, len(client.Requests()))
+		}
+		// A rate limit doesn't end the run: it is saved and resumes later.
+		cp := load(t, store, st.RunID)
+		if cp.State.Status != harnesscore.StatusRunning || cp.State.RetriesUsed != 2 || cp.State.Error != nil {
+			t.Errorf("stored %s, retries %d, error %+v", cp.State.Status, cp.State.RetriesUsed, cp.State.Error)
+		}
+		st, err = e.Resume(context.Background(), st.RunID, nil)
+		if err != nil || st.Output != "never" {
+			t.Errorf("resume: %v, %q", err, st.Output)
 		}
 	})
 	t.Run("budget caps retries across the run", func(t *testing.T) {
@@ -479,8 +489,7 @@ func TestRetries(t *testing.T) {
 		p := fastRetry()
 		p.Budget = 1
 		_, err := newEngine(t, client, memstore.New(), harnesscore.WithRetry(p)).Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x", Tools: ct.src})
-		var re *harnesscore.RunError
-		if !errors.As(err, &re) || len(client.Requests()) != 3 {
+		if !errors.Is(err, harnesscore.ErrProviderUnavailable) || len(client.Requests()) != 3 {
 			t.Errorf("err = %v, calls %d (budget of 1 should allow one retry in the whole run)", err, len(client.Requests()))
 		}
 	})
@@ -494,6 +503,10 @@ func TestRetries(t *testing.T) {
 			_, err := newEngine(t, client, memstore.New()).Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x"})
 			if err == nil || len(client.Requests()) != 1 {
 				t.Errorf("%s: err = %v, calls %d", name, err, len(client.Requests()))
+			}
+			// Only errors that pass by waiting leave the run resumable.
+			if unavailable := errors.Is(err, harnesscore.ErrProviderUnavailable); unavailable != (name == "retry too late") {
+				t.Errorf("%s: provider unavailable = %v (%v)", name, unavailable, err)
 			}
 		}
 	})
