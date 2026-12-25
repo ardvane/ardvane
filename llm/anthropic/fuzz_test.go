@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/llm/anthropic"
-	"github.com/harnesscore/harnesscore/llm/llmtest"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/llm/anthropic"
+	"github.com/ardvane/ardvane/llm/llmtest"
 )
 
 // Any reply the provider (or something pretending to be it) sends must

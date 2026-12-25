@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/tools"
-	"github.com/harnesscore/harnesscore/tools/fstools"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/tools"
+	"github.com/ardvane/ardvane/tools/fstools"
 )
 
 // project builds a sample project and returns its file tools.
@@ -19,19 +19,19 @@ func project(t *testing.T) (*fstools.FS, string) {
 	t.Helper()
 	dir := t.TempDir()
 	files := map[string]string{
-		"README.md":                    "# Demo\nThe order service.\n",
-		"src/order.go":                 "package src\n\n// Ship sends an order.\nfunc Ship() {}\n",
-		"src/deep/note.txt":            "nothing to see\n",
-		".env":                         "API_KEY=test-key-not-real\n",
-		".env.production":              "API_KEY=test-key-not-real\n",
-		".env.example":                 "API_KEY=\n",
-		".git/config":                  "[remote]\nurl = https://user:test-token-not-real@example.com\n",
-		".harnesscore/sessions/x.json": "{}",
-		"keys/id_ed25519":              "not a real key",
-		"certs/server.pem":             "not a real cert",
-		".ssh/known_hosts":             "example",
-		"config/credentials.json":      "{}",
-		"src/sneaky/.env":              "SECRET=test-secret-not-real",
+		"README.md":                "# Demo\nThe order service.\n",
+		"src/order.go":             "package src\n\n// Ship sends an order.\nfunc Ship() {}\n",
+		"src/deep/note.txt":        "nothing to see\n",
+		".env":                     "API_KEY=test-key-not-real\n",
+		".env.production":          "API_KEY=test-key-not-real\n",
+		".env.example":             "API_KEY=\n",
+		".git/config":              "[remote]\nurl = https://user:test-token-not-real@example.com\n",
+		".ardvane/sessions/x.json": "{}",
+		"keys/id_ed25519":          "not a real key",
+		"certs/server.pem":         "not a real cert",
+		".ssh/known_hosts":         "example",
+		"config/credentials.json":  "{}",
+		"src/sneaky/.env":          "SECRET=test-secret-not-real",
 	}
 	for name, body := range files {
 		full := filepath.Join(dir, name)
@@ -178,7 +178,7 @@ func TestPathsCantLeaveTheProject(t *testing.T) {
 
 func TestSecretsAndHarnessFilesAreOffLimits(t *testing.T) {
 	f, _ := project(t)
-	for _, p := range []string{".env", ".env.production", "src/sneaky/.env", ".git/config", ".harnesscore/sessions/x.json",
+	for _, p := range []string{".env", ".env.production", "src/sneaky/.env", ".git/config", ".ardvane/sessions/x.json",
 		"keys/id_ed25519", "certs/server.pem", ".ssh/known_hosts", "config/credentials.json", "./.env", "src/../.env", ".GIT/config"} {
 		res := call(t, f, "read_file", map[string]any{"path": p})
 		if !res.IsError || !strings.Contains(res.Content, "off limits") {
@@ -190,7 +190,7 @@ func TestSecretsAndHarnessFilesAreOffLimits(t *testing.T) {
 	}
 	// Listing doesn't show them, and searching doesn't look inside them.
 	res := call(t, f, "list_dir", map[string]any{})
-	for _, hidden := range []string{".env\n", ".git/", ".harnesscore/", ".ssh/", ".env.production"} {
+	for _, hidden := range []string{".env\n", ".git/", ".ardvane/", ".ssh/", ".env.production"} {
 		if strings.Contains(res.Content, hidden) {
 			t.Errorf("list_dir shows %q:\n%s", hidden, res.Content)
 		}

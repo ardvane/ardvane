@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/harnesscore/harnesscore/llm"
+	"github.com/ardvane/ardvane/llm"
 )
 
 // CannedTransport is an http.RoundTripper that answers every request with

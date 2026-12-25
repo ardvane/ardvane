@@ -16,9 +16,9 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/harnesscore/harnesscore/internal/livetest"
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/tools"
+	"github.com/ardvane/ardvane/internal/livetest"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/tools"
 )
 
 func TestLiveModelCallsMCPTool(t *testing.T) {

@@ -1,6 +1,6 @@
 //go:build live && unix
 
-package harnesscore_test
+package ardvane_test
 
 import (
 	"context"
@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/harnesscore/harnesscore"
-	"github.com/harnesscore/harnesscore/internal/livetest"
-	"github.com/harnesscore/harnesscore/store/filestore"
+	"github.com/ardvane/ardvane"
+	"github.com/ardvane/ardvane/internal/livetest"
+	"github.com/ardvane/ardvane/store/filestore"
 )
 
 // TestLiveKillMidRun is the kill-and-resume test with a real model: its replies differ every time, so a resumed run depends entirely
@@ -41,7 +41,7 @@ func TestLiveKillMidRun(t *testing.T) {
 	if st.Error != nil {
 		// The model may give up; the harness must not.
 		switch st.Error.Kind {
-		case harnesscore.FailStore, harnesscore.FailJournalMismatch, harnesscore.FailInvalidResponse:
+		case ardvane.FailStore, ardvane.FailJournalMismatch, ardvane.FailInvalidResponse:
 			t.Fatalf("harness failure: %+v", st.Error)
 		}
 		t.Logf("the model didn't finish: %+v", st.Error)

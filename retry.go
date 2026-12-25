@@ -1,4 +1,4 @@
-package harnesscore
+package ardvane
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	"math/rand/v2"
 	"time"
 
-	"github.com/harnesscore/harnesscore/llm"
+	"github.com/ardvane/ardvane/llm"
 )
 
 // RetryPolicy says when a failed model call is sent again. Only errors that

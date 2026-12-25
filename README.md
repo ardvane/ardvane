@@ -1,12 +1,12 @@
-# harnesscore
+# Ardvane
 
-**A provider-agnostic agent harness in Go.** The model decides the next step. harnesscore owns everything else: the loop, the context, the tools, the limits, the sandbox and the approval gates.
+**A provider-agnostic agent harness in Go.** The model decides the next step. ardvane owns everything else: the loop, the context, the tools, the limits, the sandbox and the approval gates.
 
 > **Status: pre-alpha, private.** Nothing here is usable yet. The API will change freely until v0.1.0, when the repository goes public.
 
 ## What it is for
 
-Agent = model + harness. harnesscore aims to be a complete, modern harness that lets an agent act autonomously *with* guardrails:
+Agent = model + harness. ardvane aims to be a complete, modern harness that lets an agent act autonomously *with* guardrails:
 
 - **Any provider, one key to start.** Anthropic, OpenAI, Gemini, DeepSeek, Qwen, local models via Ollama, and cloud platforms (Bedrock, Vertex AI, Azure OpenAI). Export one API key and run.
 - **Safe by default.** Permissions where the most restrictive rule wins, approvals for risky actions, prompt-injection defences, secrets that never enter the model's context, and command execution only inside an OS-level sandbox. If something can't be done safely, it isn't done.
@@ -19,9 +19,9 @@ Agent = model + harness. harnesscore aims to be a complete, modern harness that 
 
 | Way | For | How |
 |---|---|---|
-| Go library | Go projects | `go get github.com/harnesscore/harnesscore` |
-| CLI | people, scripts, CI | `harnesscore run "do X"` in any folder |
-| Server + SDKs | any language | `harnesscore serve` + `pip install harnesscore` / `npm install harnesscore` |
+| Go library | Go projects | `go get github.com/ardvane/ardvane` |
+| CLI | people, scripts, CI | `ardvane run "do X"` in any folder |
+| Server + SDKs | any language | `ardvane serve` + `pip install ardvane` / `npm install ardvane` |
 
 ## Design principles (short version)
 
@@ -38,14 +38,14 @@ Decisions are recorded as ADRs in [`docs/adr/`](docs/adr/), and what we learn wh
 
 ```sh
 export GEMINI_API_KEY=...            # or ANTHROPIC_, OPENAI_, DEEPSEEK_ or DASHSCOPE_API_KEY, or run Ollama
-go install github.com/harnesscore/harnesscore/cmd/harnesscore@latest
+go install github.com/ardvane/ardvane/cmd/ardvane@latest
 cd your-project
-harnesscore run "What does this project do?"
-harnesscore run --continue "Where is the config loaded?"
-harnesscore sessions
+ardvane run "What does this project do?"
+ardvane run --continue "Where is the config loaded?"
+ardvane sessions
 ```
 
-The agent can read the project's files (not `.env` files, keys, `.git` or `.harnesscore`); it can't change files or run commands yet. Sessions are kept in `.harnesscore/sessions`, which is git-ignored. The library's smallest use is [`examples/minimal`](examples/minimal/main.go); [`examples/support-agent`](examples/support-agent/main.go) is a fuller agent (approvals, refunds that can't be paid twice, a reply policy).
+The agent can read the project's files (not `.env` files, keys, `.git` or `.ardvane`); it can't change files or run commands yet. Sessions are kept in `.ardvane/sessions`, which is git-ignored. The library's smallest use is [`examples/minimal`](examples/minimal/main.go); [`examples/support-agent`](examples/support-agent/main.go) is a fuller agent (approvals, refunds that can't be paid twice, a reply policy).
 
 ## Development
 
@@ -60,4 +60,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
 ## License
 
-[MIT](LICENSE) © 2026 The harnesscore Authors
+[MIT](LICENSE) © 2026 The Ardvane Authors

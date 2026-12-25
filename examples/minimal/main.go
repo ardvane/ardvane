@@ -1,4 +1,4 @@
-// Minimal is the smallest useful harnesscore program: pick a provider from
+// Minimal is the smallest useful ardvane program: pick a provider from
 // the environment, run one task with a budget, print the answer.
 //
 //	export GEMINI_API_KEY=...        # or any provider key, or run Ollama
@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/harnesscore/harnesscore"
-	"github.com/harnesscore/harnesscore/llm/auto"
-	"github.com/harnesscore/harnesscore/store/memstore"
+	"github.com/ardvane/ardvane"
+	"github.com/ardvane/ardvane/llm/auto"
+	"github.com/ardvane/ardvane/store/memstore"
 )
 
 func main() {
@@ -38,14 +38,14 @@ func run(ctx context.Context, args []string, out io.Writer, opts ...auto.Option)
 	}
 
 	// 2. An engine: runs kept in memory, with limits on what a run may spend.
-	engine, err := harnesscore.New(choice.Client, memstore.New(),
-		harnesscore.WithBudget(harnesscore.Budget{Tokens: 50_000, WallTime: 2 * time.Minute}))
+	engine, err := ardvane.New(choice.Client, memstore.New(),
+		ardvane.WithBudget(ardvane.Budget{Tokens: 50_000, WallTime: 2 * time.Minute}))
 	if err != nil {
 		return err
 	}
 
 	// 3. Run the task.
-	st, err := engine.Run(ctx, harnesscore.RunSpec{Model: choice.Model, Input: task})
+	st, err := engine.Run(ctx, ardvane.RunSpec{Model: choice.Model, Input: task})
 	if err != nil {
 		return err
 	}

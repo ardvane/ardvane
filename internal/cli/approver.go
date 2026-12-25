@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/harnesscore/harnesscore"
+	"github.com/ardvane/ardvane"
 )
 
 // terminalApprover asks the person at the terminal whether a risky tool
@@ -41,11 +41,11 @@ func newTerminalApprover(in io.Reader, out io.Writer, interactive bool) *termina
 
 const maxShownArgs = 800
 
-func (a *terminalApprover) Approve(ctx context.Context, req harnesscore.ApprovalRequest) (harnesscore.Decision, error) {
+func (a *terminalApprover) Approve(ctx context.Context, req ardvane.ApprovalRequest) (ardvane.Decision, error) {
 	if !a.interactive {
-		return harnesscore.Decision{
-			Verdict: harnesscore.VerdictReject, By: "harnesscore-cli",
-			Reason: "no one could be asked: harnesscore isn't running in an interactive terminal",
+		return ardvane.Decision{
+			Verdict: ardvane.VerdictReject, By: "ardvane-cli",
+			Reason: "no one could be asked: ardvane isn't running in an interactive terminal",
 		}, nil
 	}
 	a.mu.Lock()
@@ -60,16 +60,16 @@ func (a *terminalApprover) Approve(ctx context.Context, req harnesscore.Approval
 	select {
 	case <-ctx.Done():
 		fmt.Fprintln(a.out)
-		return harnesscore.Decision{}, context.Cause(ctx)
+		return ardvane.Decision{}, context.Cause(ctx)
 	case line, ok := <-a.lines:
 		answer := strings.ToLower(strings.TrimSpace(line))
 		if ok && (answer == "y" || answer == "yes") {
-			return harnesscore.Decision{Verdict: harnesscore.VerdictApprove, By: "terminal"}, nil
+			return ardvane.Decision{Verdict: ardvane.VerdictApprove, By: "terminal"}, nil
 		}
 		reason := "declined at the terminal"
 		if !ok {
 			reason = "no answer: the terminal's input was closed"
 		}
-		return harnesscore.Decision{Verdict: harnesscore.VerdictReject, By: "terminal", Reason: reason}, nil
+		return ardvane.Decision{Verdict: ardvane.VerdictReject, By: "terminal", Reason: reason}, nil
 	}
 }

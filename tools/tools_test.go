@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/harnesscore/harnesscore/llm"
+	"github.com/ardvane/ardvane/llm"
 )
 
 func TestRiskFailsClosed(t *testing.T) {

@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/llm/internal/httpx"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/llm/internal/httpx"
 )
 
 const (

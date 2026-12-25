@@ -48,7 +48,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/harnesscore/harnesscore"
+	"github.com/ardvane/ardvane"
 )
 
 const (
@@ -63,7 +63,7 @@ const (
 // this one) holds the run.
 var ErrLocked = errors.New("filestore: run is in use by another process")
 
-// Store is a harnesscore.Store on the local file system. It is safe for
+// Store is a ardvane.Store on the local file system. It is safe for
 // concurrent use, also by several processes sharing one directory.
 type Store struct {
 	dir string
@@ -74,7 +74,7 @@ type Store struct {
 	journals map[string]*journalIndex
 }
 
-var _ harnesscore.Store = (*Store)(nil)
+var _ ardvane.Store = (*Store)(nil)
 
 // journalIndex is what this process knows about one run's journal file.
 // The file only grows (apart from cutting off a partial last line, which is
@@ -87,7 +87,7 @@ type journalIndex struct {
 type indexed struct {
 	offset      int64
 	length      int // without the newline
-	kind        harnesscore.EntryKind
+	kind        ardvane.EntryKind
 	pending     bool
 	fingerprint string
 }
@@ -150,7 +150,7 @@ func (s *Store) Lock(runID string) (release func(), err error) {
 }
 
 // Save stores cp if its Version is the stored version plus one.
-func (s *Store) Save(ctx context.Context, cp harnesscore.Checkpoint) error {
+func (s *Store) Save(ctx context.Context, cp ardvane.Checkpoint) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -183,38 +183,38 @@ func (s *Store) Save(ctx context.Context, cp harnesscore.Checkpoint) error {
 		return err
 	}
 	if cp.Version != cur.Version+1 {
-		return fmt.Errorf("%w: run %s is at version %d, got %d", harnesscore.ErrConflict, cp.State.RunID, cur.Version, cp.Version)
+		return fmt.Errorf("%w: run %s is at version %d, got %d", ardvane.ErrConflict, cp.State.RunID, cur.Version, cp.Version)
 	}
 	return writeAtomic(dir, checkpointFile, data)
 }
 
 // Load returns the latest checkpoint of runID.
-func (s *Store) Load(ctx context.Context, runID string) (harnesscore.Checkpoint, error) {
+func (s *Store) Load(ctx context.Context, runID string) (ardvane.Checkpoint, error) {
 	if err := ctx.Err(); err != nil {
-		return harnesscore.Checkpoint{}, err
+		return ardvane.Checkpoint{}, err
 	}
 	dir, err := s.runDir(runID)
 	if err != nil {
-		return harnesscore.Checkpoint{}, err
+		return ardvane.Checkpoint{}, err
 	}
 	// No lock needed: the checkpoint is replaced by rename, so a reader sees
 	// either the old file or the new one.
 	cp, err := readCheckpoint(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return harnesscore.Checkpoint{}, fmt.Errorf("%w: %s", harnesscore.ErrNotFound, runID)
+		return ardvane.Checkpoint{}, fmt.Errorf("%w: %s", ardvane.ErrNotFound, runID)
 	}
 	return cp, err
 }
 
-func readCheckpoint(dir string) (harnesscore.Checkpoint, error) {
+func readCheckpoint(dir string) (ardvane.Checkpoint, error) {
 	path := filepath.Join(dir, checkpointFile)
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return harnesscore.Checkpoint{}, err
+		return ardvane.Checkpoint{}, err
 	}
-	var cp harnesscore.Checkpoint
+	var cp ardvane.Checkpoint
 	if err := json.Unmarshal(data, &cp); err != nil {
-		return harnesscore.Checkpoint{}, fmt.Errorf("filestore: %s is damaged: %w", path, err)
+		return ardvane.Checkpoint{}, fmt.Errorf("filestore: %s is damaged: %w", path, err)
 	}
 	return cp, nil
 }
@@ -261,43 +261,43 @@ func syncDir(dir string) error {
 }
 
 // Get returns the journal entry at seq, if there is one.
-func (s *Store) Get(ctx context.Context, runID string, seq int) (harnesscore.Entry, bool, error) {
+func (s *Store) Get(ctx context.Context, runID string, seq int) (ardvane.Entry, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return harnesscore.Entry{}, false, err
+		return ardvane.Entry{}, false, err
 	}
 	dir, err := s.runDir(runID)
 	if err != nil {
-		return harnesscore.Entry{}, false, err
+		return ardvane.Entry{}, false, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-		return harnesscore.Entry{}, false, nil
+		return ardvane.Entry{}, false, nil
 	}
 	unlock, err := lock(ctx, filepath.Join(dir, storeLockFile), false)
 	if err != nil {
-		return harnesscore.Entry{}, false, err
+		return ardvane.Entry{}, false, err
 	}
 	defer unlock()
 
 	idx, err := s.index(dir, runID, false)
 	if err != nil {
-		return harnesscore.Entry{}, false, err
+		return ardvane.Entry{}, false, err
 	}
 	at, ok := idx.entries[seq]
 	if !ok {
-		return harnesscore.Entry{}, false, nil
+		return ardvane.Entry{}, false, nil
 	}
 	e, err := readEntry(filepath.Join(dir, journalFile), at)
 	if err != nil {
-		return harnesscore.Entry{}, false, err
+		return ardvane.Entry{}, false, err
 	}
 	return e, true, nil
 }
 
 // Put appends e unless its position is taken (a pending entry may be
 // replaced once by its outcome). It returns once the entry is on disk.
-func (s *Store) Put(ctx context.Context, e harnesscore.Entry) error {
+func (s *Store) Put(ctx context.Context, e ardvane.Entry) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -331,7 +331,7 @@ func (s *Store) Put(ctx context.Context, e harnesscore.Entry) error {
 	if prev, ok := idx.entries[e.Seq]; ok {
 		// Only a pending entry may be replaced, by the outcome of that call.
 		if !prev.pending || e.Pending || prev.kind != e.Kind || prev.fingerprint != e.Fingerprint {
-			return fmt.Errorf("%w: run %s seq %d", harnesscore.ErrEntryExists, e.RunID, e.Seq)
+			return fmt.Errorf("%w: run %s seq %d", ardvane.ErrEntryExists, e.RunID, e.Seq)
 		}
 	}
 
@@ -408,11 +408,11 @@ func (s *Store) index(dir, runID string, repair bool) (*journalIndex, error) {
 			return nil, fmt.Errorf("filestore: reading %s: %w", path, err)
 		}
 		var head struct {
-			RunID       string                `json:"run_id"`
-			Seq         *int                  `json:"seq"`
-			Kind        harnesscore.EntryKind `json:"kind"`
-			Pending     bool                  `json:"pending"`
-			Fingerprint string                `json:"fingerprint"`
+			RunID       string            `json:"run_id"`
+			Seq         *int              `json:"seq"`
+			Kind        ardvane.EntryKind `json:"kind"`
+			Pending     bool              `json:"pending"`
+			Fingerprint string            `json:"fingerprint"`
 		}
 		body := bytes.TrimSuffix(line, []byte("\n"))
 		if err := json.Unmarshal(body, &head); err != nil || head.Seq == nil || head.RunID != runID {
@@ -429,19 +429,19 @@ func (s *Store) index(dir, runID string, repair bool) (*journalIndex, error) {
 	return idx, nil
 }
 
-func readEntry(path string, at indexed) (harnesscore.Entry, error) {
+func readEntry(path string, at indexed) (ardvane.Entry, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return harnesscore.Entry{}, fmt.Errorf("filestore: %w", err)
+		return ardvane.Entry{}, fmt.Errorf("filestore: %w", err)
 	}
 	defer f.Close()
 	buf := make([]byte, at.length)
 	if _, err := f.ReadAt(buf, at.offset); err != nil {
-		return harnesscore.Entry{}, fmt.Errorf("filestore: reading %s: %w", path, err)
+		return ardvane.Entry{}, fmt.Errorf("filestore: reading %s: %w", path, err)
 	}
-	var e harnesscore.Entry
+	var e ardvane.Entry
 	if err := json.Unmarshal(buf, &e); err != nil {
-		return harnesscore.Entry{}, fmt.Errorf("filestore: %s is damaged at byte %d: %w", path, at.offset, err)
+		return ardvane.Entry{}, fmt.Errorf("filestore: %s is damaged at byte %d: %w", path, at.offset, err)
 	}
 	return e, nil
 }

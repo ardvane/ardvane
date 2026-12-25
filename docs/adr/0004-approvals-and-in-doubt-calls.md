@@ -14,7 +14,7 @@ We checked how others handle that window (2026-11-26). LangGraph, Temporal, DBOS
 3. **Record intent, then decide per risk level (chosen).**
 
 ## Decision
-- **Idempotency key per call:** `{run_id}-{seq}`, the same across retries and resumes. Tools get it in `tools.Request.IdempotencyKey`; MCP servers get it in `_meta` as `harnesscore/idempotency-key`. Tools pass it to APIs that deduplicate (for example as Stripe's `Idempotency-Key` header).
+- **Idempotency key per call:** `{run_id}-{seq}`, the same across retries and resumes. Tools get it in `tools.Request.IdempotencyKey`; MCP servers get it in `_meta` as `ardvane/idempotency-key`. Tools pass it to APIs that deduplicate (for example as Stripe's `Idempotency-Key` header).
 - **Intent before effect:** before a write or destructive call runs, the journal records it as `pending`. The outcome later replaces that entry. That is the only exception to write-once, and it is atomic and allowed once, for the same call. Reads are not recorded first, since repeating them is harmless. If the intent can't be written, the call doesn't run.
 - **In-doubt rule on resume:** a call still `pending` was cut off by a crash.
   - A read runs again.
@@ -30,7 +30,7 @@ We checked how others handle that window (2026-11-26). LangGraph, Temporal, DBOS
   - An Approver error or unknown verdict fails the run: the engine never guesses an approval.
 
 ## Consequences
-- Easier: the claim "harnesscore never silently repeats an action" holds by default, for any tool, without each tool author thinking about crashes. Payments become safe end to end when the tool forwards the key.
+- Easier: the claim "ardvane never silently repeats an action" holds by default, for any tool, without each tool author thinking about crashes. Payments become safe end to end when the tool forwards the key.
 - Harder: one extra journal write before each write or destructive call. A crash leaves a human or the model to resolve in-doubt calls of non-idempotent tools; that is the honest outcome.
 - Not covered: approvals don't expire yet (a suspended run waits forever; hosts can cancel). Approval policies beyond risk levels (per tool, per argument) come with M3's permission rules.
 

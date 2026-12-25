@@ -36,7 +36,7 @@ For the stall gap: a timeout in each adapter's HTTP client, or one in the engine
 - **`WithModelTimeout`** (default 10 minutes, must be positive) bounds each provider call. Running out of time is reported as an `llm` timeout whatever the client returned, so the retry policy retries it like any other timeout.
 
 ## Consequences
-- The CLI (F6) gets durable sessions with no new dependency. Hosts with a database (FounderStack: Postgres) write their own store against the same conformance suites.
+- The CLI (F6) gets durable sessions with no new dependency. Hosts with a database (Postgres, for example) write their own store against the same conformance suites.
 - Journal writes are serialised per process and synced one at a time. That's right for one person's sessions; a busy multi-tenant server wants a database store.
 - Fault behaviour is now covered end to end against the real OpenAI-compatible adapter:
   - a 429 with `Retry-After` is honoured, and a wait longer than `MaxDelay` fails at once;

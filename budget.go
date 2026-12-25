@@ -1,4 +1,4 @@
-package harnesscore
+package ardvane
 
 import (
 	"encoding/json"
@@ -86,7 +86,7 @@ func WithBudget(b Budget) Option { return func(e *Engine) { e.budget = b } }
 
 // errWallTime is the cancellation cause when a run's wall-time budget runs
 // out. It never changes after init.
-var errWallTime = errors.New("harnesscore: wall-time budget used up")
+var errWallTime = errors.New("ardvane: wall-time budget used up")
 
 // activeTime is the run's time spent running so far.
 func (r *run) activeTime() time.Duration {

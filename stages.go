@@ -1,11 +1,11 @@
-package harnesscore
+package ardvane
 
 import (
 	"context"
 	"fmt"
 	"slices"
 
-	"github.com/harnesscore/harnesscore/llm"
+	"github.com/ardvane/ardvane/llm"
 )
 
 // Stage is the part of the run the model is working on. A run always acts;

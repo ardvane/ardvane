@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/harnesscore/harnesscore/llm/auto"
+	"github.com/ardvane/ardvane/llm/auto"
 )
 
 // TestLiveFromEnvOnOllama detects the local Ollama with an empty

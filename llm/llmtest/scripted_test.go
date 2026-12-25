@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/harnesscore/harnesscore/llm"
+	"github.com/ardvane/ardvane/llm"
 )
 
 func req(text string) llm.Request {

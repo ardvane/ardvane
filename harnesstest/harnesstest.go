@@ -1,10 +1,10 @@
 // Package harnesstest holds conformance suites for host implementations of
-// harnesscore interfaces. Every Checkpointer and Journal, ours or a host's,
+// ardvane interfaces. Every Checkpointer and Journal, ours or a host's,
 // should pass them:
 //
 //	func TestMyStore(t *testing.T) {
-//		harnesstest.TestCheckpointer(t, func(t *testing.T) harnesscore.Checkpointer { return newMyStore(t) })
-//		harnesstest.TestJournal(t, func(t *testing.T) harnesscore.Journal { return newMyStore(t) })
+//		harnesstest.TestCheckpointer(t, func(t *testing.T) ardvane.Checkpointer { return newMyStore(t) })
+//		harnesstest.TestJournal(t, func(t *testing.T) ardvane.Journal { return newMyStore(t) })
 //	}
 package harnesstest
 
@@ -18,14 +18,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/harnesscore/harnesscore"
-	"github.com/harnesscore/harnesscore/llm"
+	"github.com/ardvane/ardvane"
+	"github.com/ardvane/ardvane/llm"
 )
 
-func sampleState(runID string) harnesscore.State {
+func sampleState(runID string) ardvane.State {
 	t := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	return harnesscore.State{
-		RunID: runID, Tenant: "tenant-a", Status: harnesscore.StatusRunning, Model: "model-x",
+	return ardvane.State{
+		RunID: runID, Tenant: "tenant-a", Status: ardvane.StatusRunning, Model: "model-x",
 		System:   "be brief",
 		Messages: []llm.Message{llm.UserText("hello")},
 		MaxTurns: 5, Turns: 1, Seq: 1,
@@ -35,8 +35,8 @@ func sampleState(runID string) harnesscore.State {
 	}
 }
 
-func checkpoint(runID string, version int) harnesscore.Checkpoint {
-	return harnesscore.Checkpoint{SchemaVersion: harnesscore.CheckpointSchemaVersion, Version: version, State: sampleState(runID)}
+func checkpoint(runID string, version int) ardvane.Checkpoint {
+	return ardvane.Checkpoint{SchemaVersion: ardvane.CheckpointSchemaVersion, Version: version, State: sampleState(runID)}
 }
 
 // equalJSON compares through JSON, which is what a store must preserve.
@@ -57,11 +57,11 @@ func equalJSON(t *testing.T, got, want any) {
 
 // TestCheckpointer checks the Checkpointer contract. newStore must return
 // an empty store.
-func TestCheckpointer(t *testing.T, newStore func(t *testing.T) harnesscore.Checkpointer) {
+func TestCheckpointer(t *testing.T, newStore func(t *testing.T) ardvane.Checkpointer) {
 	ctx := context.Background()
 
 	t.Run("load missing", func(t *testing.T) {
-		if _, err := newStore(t).Load(ctx, "run-missing"); !errors.Is(err, harnesscore.ErrNotFound) {
+		if _, err := newStore(t).Load(ctx, "run-missing"); !errors.Is(err, ardvane.ErrNotFound) {
 			t.Errorf("Load of a missing run = %v, want ErrNotFound", err)
 		}
 	})
@@ -81,14 +81,14 @@ func TestCheckpointer(t *testing.T, newStore func(t *testing.T) harnesscore.Chec
 
 	t.Run("versions must go up by one", func(t *testing.T) {
 		s := newStore(t)
-		if err := s.Save(ctx, checkpoint("run-1", 2)); !errors.Is(err, harnesscore.ErrConflict) {
+		if err := s.Save(ctx, checkpoint("run-1", 2)); !errors.Is(err, ardvane.ErrConflict) {
 			t.Errorf("first save at version 2 = %v, want ErrConflict", err)
 		}
 		if err := s.Save(ctx, checkpoint("run-1", 1)); err != nil {
 			t.Fatal(err)
 		}
 		for _, v := range []int{0, 1, 3} {
-			if err := s.Save(ctx, checkpoint("run-1", v)); !errors.Is(err, harnesscore.ErrConflict) {
+			if err := s.Save(ctx, checkpoint("run-1", v)); !errors.Is(err, ardvane.ErrConflict) {
 				t.Errorf("save at version %d after 1 = %v, want ErrConflict", v, err)
 			}
 		}
@@ -157,7 +157,7 @@ func TestCheckpointer(t *testing.T, newStore func(t *testing.T) harnesscore.Chec
 			switch {
 			case err == nil:
 				wins++
-			case !errors.Is(err, harnesscore.ErrConflict):
+			case !errors.Is(err, ardvane.ErrConflict):
 				t.Errorf("losing save = %v, want ErrConflict", err)
 			}
 		}
@@ -167,19 +167,19 @@ func TestCheckpointer(t *testing.T, newStore func(t *testing.T) harnesscore.Chec
 	})
 }
 
-func entry(runID string, seq int) harnesscore.Entry {
-	return harnesscore.Entry{
-		SchemaVersion: harnesscore.JournalSchemaVersion, RunID: runID, Seq: seq,
-		Kind: harnesscore.EntryToolCall, Fingerprint: "sha256:00",
+func entry(runID string, seq int) ardvane.Entry {
+	return ardvane.Entry{
+		SchemaVersion: ardvane.JournalSchemaVersion, RunID: runID, Seq: seq,
+		Kind: ardvane.EntryToolCall, Fingerprint: "sha256:00",
 		Time:       time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 		DurationMS: 12,
-		Tool:       &harnesscore.ToolEntry{CallID: "call-1", Name: "get_order", Content: fmt.Sprintf("result %d", seq)},
+		Tool:       &ardvane.ToolEntry{CallID: "call-1", Name: "get_order", Content: fmt.Sprintf("result %d", seq)},
 	}
 }
 
 // TestJournal checks the Journal contract. newJournal must return an empty
 // journal.
-func TestJournal(t *testing.T, newJournal func(t *testing.T) harnesscore.Journal) {
+func TestJournal(t *testing.T, newJournal func(t *testing.T) ardvane.Journal) {
 	ctx := context.Background()
 
 	t.Run("get missing", func(t *testing.T) {
@@ -192,7 +192,7 @@ func TestJournal(t *testing.T, newJournal func(t *testing.T) harnesscore.Journal
 	t.Run("put and get", func(t *testing.T) {
 		j := newJournal(t)
 		e := entry("run-1", 0)
-		e.Kind, e.Tool = harnesscore.EntryLLMCall, nil
+		e.Kind, e.Tool = ardvane.EntryLLMCall, nil
 		e.LLM = &llm.Response{
 			Message: llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{
 				llm.ToolCallPart(llm.ToolCall{ID: "c1", Name: "get_order", Arguments: json.RawMessage(`{"order_id":42}`)}),
@@ -216,7 +216,7 @@ func TestJournal(t *testing.T, newJournal func(t *testing.T) harnesscore.Journal
 		}
 		other := entry("run-1", 3)
 		other.Tool.Content = "overwrite"
-		if err := j.Put(ctx, other); !errors.Is(err, harnesscore.ErrEntryExists) {
+		if err := j.Put(ctx, other); !errors.Is(err, ardvane.ErrEntryExists) {
 			t.Errorf("second Put at the same position = %v, want ErrEntryExists", err)
 		}
 		got, _, err := j.Get(ctx, "run-1", 3)
@@ -232,17 +232,17 @@ func TestJournal(t *testing.T, newJournal func(t *testing.T) harnesscore.Journal
 		if err := j.Put(ctx, pending); err != nil {
 			t.Fatal(err)
 		}
-		if err := j.Put(ctx, pending); !errors.Is(err, harnesscore.ErrEntryExists) {
+		if err := j.Put(ctx, pending); !errors.Is(err, ardvane.ErrEntryExists) {
 			t.Errorf("second pending Put = %v, want ErrEntryExists", err)
 		}
 		other := entry("run-1", 4)
 		other.Fingerprint = "sha256:different"
-		if err := j.Put(ctx, other); !errors.Is(err, harnesscore.ErrEntryExists) {
+		if err := j.Put(ctx, other); !errors.Is(err, ardvane.ErrEntryExists) {
 			t.Errorf("outcome with another fingerprint replaced the pending entry: %v", err)
 		}
 		llmKind := entry("run-1", 4)
-		llmKind.Kind, llmKind.Tool = harnesscore.EntryLLMCall, nil
-		if err := j.Put(ctx, llmKind); !errors.Is(err, harnesscore.ErrEntryExists) {
+		llmKind.Kind, llmKind.Tool = ardvane.EntryLLMCall, nil
+		if err := j.Put(ctx, llmKind); !errors.Is(err, ardvane.ErrEntryExists) {
 			t.Errorf("outcome of another kind replaced the pending entry: %v", err)
 		}
 		done := entry("run-1", 4)
@@ -253,7 +253,7 @@ func TestJournal(t *testing.T, newJournal func(t *testing.T) harnesscore.Journal
 		if err != nil || got.Pending || got.Tool.Content != "result 4" {
 			t.Errorf("entry = %+v, %v", got, err)
 		}
-		if err := j.Put(ctx, done); !errors.Is(err, harnesscore.ErrEntryExists) {
+		if err := j.Put(ctx, done); !errors.Is(err, ardvane.ErrEntryExists) {
 			t.Errorf("an outcome was overwritten: %v", err)
 		}
 	})
@@ -285,7 +285,7 @@ func TestJournal(t *testing.T, newJournal func(t *testing.T) harnesscore.Journal
 
 	t.Run("keyed by run and position", func(t *testing.T) {
 		j := newJournal(t)
-		for _, e := range []harnesscore.Entry{entry("run-a", 0), entry("run-a", 1), entry("run-b", 0)} {
+		for _, e := range []ardvane.Entry{entry("run-a", 0), entry("run-a", 1), entry("run-b", 0)} {
 			if err := j.Put(ctx, e); err != nil {
 				t.Fatal(err)
 			}
@@ -333,7 +333,7 @@ func TestJournal(t *testing.T, newJournal func(t *testing.T) harnesscore.Journal
 			switch {
 			case err == nil:
 				wins++
-			case !errors.Is(err, harnesscore.ErrEntryExists):
+			case !errors.Is(err, ardvane.ErrEntryExists):
 				t.Errorf("losing put = %v, want ErrEntryExists", err)
 			}
 		}

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/harnesscore/harnesscore/llm"
+	"github.com/ardvane/ardvane/llm"
 )
 
 func TestDoSendsJSONAndHeaders(t *testing.T) {

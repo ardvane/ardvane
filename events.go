@@ -1,4 +1,4 @@
-package harnesscore
+package ardvane
 
 import (
 	"encoding/json"
@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/tools"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/tools"
 )
 
 // EventSchemaVersion is the schema_version of events this package emits.

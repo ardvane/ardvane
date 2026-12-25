@@ -14,12 +14,12 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/tools"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/tools"
 )
 
 // The test binary doubles as a stdio MCP server when this variable is set.
-const serverEnv = "HARNESSCORE_TEST_MCP_SERVER"
+const serverEnv = "ARDVANE_TEST_MCP_SERVER"
 
 func TestMain(m *testing.M) {
 	if os.Getenv(serverEnv) == "1" {

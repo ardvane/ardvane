@@ -1,4 +1,4 @@
-package harnesscore
+package ardvane
 
 import (
 	"context"
@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/tools"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/tools"
 )
 
 // DefaultMaxTurns caps model calls per run when neither the Engine nor the
@@ -32,16 +32,16 @@ const storeTimeout = 30 * time.Second
 
 var (
 	// ErrRunActive means the run is already being run by this Engine.
-	ErrRunActive = errors.New("harnesscore: run is already active")
+	ErrRunActive = errors.New("ardvane: run is already active")
 	// ErrCancelled is the cause of a run stopped by Engine.Cancel.
-	ErrCancelled = errors.New("harnesscore: run cancelled")
+	ErrCancelled = errors.New("ardvane: run cancelled")
 	// ErrProviderUnavailable is returned by Run and Resume when a model call
 	// still fails after its retries with an error that should pass (rate
 	// limit, overload, timeout, server or network error). The run is saved
 	// as it was and can be resumed later; the provider's error is wrapped.
 	// Errors that won't pass by waiting (a bad key, an unknown model, no
 	// credit) fail the run with FailModel instead.
-	ErrProviderUnavailable = errors.New("harnesscore: the model provider is unavailable for now; resume the run later")
+	ErrProviderUnavailable = errors.New("ardvane: the model provider is unavailable for now; resume the run later")
 )
 
 // Engine runs agents: it owns the loop of model calls and tool calls,
@@ -113,10 +113,10 @@ func WithToolInterceptors(in ...tools.Interceptor) Option {
 // store/filestore on disk).
 func New(client llm.Client, store Store, opts ...Option) (*Engine, error) {
 	if client == nil {
-		return nil, errors.New("harnesscore: New needs an llm.Client")
+		return nil, errors.New("ardvane: New needs an llm.Client")
 	}
 	if store == nil {
-		return nil, errors.New("harnesscore: New needs a Store (memstore.New() keeps runs in memory)")
+		return nil, errors.New("ardvane: New needs a Store (memstore.New() keeps runs in memory)")
 	}
 	e := &Engine{
 		client:       client,
@@ -149,16 +149,16 @@ func New(client llm.Client, store Store, opts ...Option) (*Engine, error) {
 	}
 	e.retry = e.retry.normalized()
 	if err := e.budget.validate(); err != nil {
-		return nil, fmt.Errorf("harnesscore: WithBudget: %w", err)
+		return nil, fmt.Errorf("ardvane: WithBudget: %w", err)
 	}
 	if e.stuck.Warn < 0 || e.stuck.Fail < 0 {
-		return nil, errors.New("harnesscore: WithStuckPolicy: counts must not be negative")
+		return nil, errors.New("ardvane: WithStuckPolicy: counts must not be negative")
 	}
 	if e.modelTimeout <= 0 {
-		return nil, errors.New("harnesscore: WithModelTimeout must be positive")
+		return nil, errors.New("ardvane: WithModelTimeout must be positive")
 	}
 	if e.maxFixes < 0 {
-		return nil, errors.New("harnesscore: WithMaxFixes must not be negative")
+		return nil, errors.New("ardvane: WithMaxFixes must not be negative")
 	}
 	return e, nil
 }
@@ -203,20 +203,20 @@ type RunSpec struct {
 // In the last three cases the run can be resumed.
 func (e *Engine) Run(ctx context.Context, spec RunSpec) (State, error) {
 	if spec.Model == "" {
-		return State{}, errors.New("harnesscore: RunSpec.Model is required")
+		return State{}, errors.New("ardvane: RunSpec.Model is required")
 	}
 	msgs := spec.Messages
 	switch {
 	case spec.Input != "" && len(msgs) > 0:
-		return State{}, errors.New("harnesscore: set RunSpec.Input or Messages, not both")
+		return State{}, errors.New("ardvane: set RunSpec.Input or Messages, not both")
 	case spec.Input != "":
 		msgs = []llm.Message{llm.UserText(spec.Input)}
 	case len(msgs) == 0:
-		return State{}, errors.New("harnesscore: RunSpec needs Input or Messages")
+		return State{}, errors.New("ardvane: RunSpec needs Input or Messages")
 	}
 	if msgs[len(msgs)-1].Role == llm.RoleAssistant {
 		// Its tool calls would run without the model having been asked.
-		return State{}, errors.New("harnesscore: RunSpec.Messages must not end with an assistant message")
+		return State{}, errors.New("ardvane: RunSpec.Messages must not end with an assistant message")
 	}
 	if spec.RunID == "" {
 		spec.RunID = newRunID()
@@ -225,15 +225,15 @@ func (e *Engine) Run(ctx context.Context, spec RunSpec) (State, error) {
 		spec.MaxTurns = e.maxTurns
 	}
 	if spec.MaxTokens < 0 {
-		return State{}, errors.New("harnesscore: RunSpec.MaxTokens must not be negative")
+		return State{}, errors.New("ardvane: RunSpec.MaxTokens must not be negative")
 	}
 	budget := spec.Budget.or(e.budget)
 	if err := budget.validate(); err != nil {
-		return State{}, fmt.Errorf("harnesscore: RunSpec.Budget: %w", err)
+		return State{}, fmt.Errorf("ardvane: RunSpec.Budget: %w", err)
 	}
 	if budget.CostUSD > 0 {
 		if _, ok := e.pricing.Cost(spec.Model, llm.Usage{}); !ok {
-			return State{}, fmt.Errorf("harnesscore: the run has a cost budget, but the Engine has no price for model %q (see WithPricing)", spec.Model)
+			return State{}, fmt.Errorf("ardvane: the run has a cost budget, but the Engine has no price for model %q (see WithPricing)", spec.Model)
 		}
 	}
 	stage := StageAct
@@ -251,7 +251,7 @@ func (e *Engine) Run(ctx context.Context, spec RunSpec) (State, error) {
 	}
 	probe := llm.Request{Model: st.Model, Messages: st.Messages}
 	if err := probe.Validate(); err != nil {
-		return State{}, fmt.Errorf("harnesscore: invalid RunSpec: %w", err)
+		return State{}, fmt.Errorf("ardvane: invalid RunSpec: %w", err)
 	}
 	return e.drive(ctx, st, 0, spec.Tools, EventRunStarted)
 }
@@ -265,7 +265,7 @@ func (e *Engine) Run(ctx context.Context, spec RunSpec) (State, error) {
 func (e *Engine) Resume(ctx context.Context, runID string, src tools.Source) (State, error) {
 	cp, err := e.store.Load(ctx, runID)
 	if err != nil {
-		return State{}, fmt.Errorf("harnesscore: resume %s: %w", runID, err)
+		return State{}, fmt.Errorf("ardvane: resume %s: %w", runID, err)
 	}
 	st := cp.State
 	if st.Status.Done() {
@@ -309,7 +309,7 @@ func (e *Engine) drive(ctx context.Context, st State, version int, src tools.Sou
 
 	release, err := e.limiter.Acquire(ctx, st.Tenant, LimitRun)
 	if err != nil {
-		return State{}, fmt.Errorf("harnesscore: waiting for a run slot: %w", context.Cause(ctx))
+		return State{}, fmt.Errorf("ardvane: waiting for a run slot: %w", context.Cause(ctx))
 	}
 	defer release()
 

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/harnesscore/harnesscore/schema/message.v1.json",
+  "$id": "https://github.com/ardvane/ardvane/schema/message.v1.json",
   "title": "Message",
-  "description": "One conversation turn in harnesscore's provider-neutral format (Go: llm.Message). Unknown fields must be ignored by readers.",
+  "description": "One conversation turn in ardvane's provider-neutral format (Go: llm.Message). Unknown fields must be ignored by readers.",
   "type": "object",
   "required": ["role", "parts"],
   "properties": {

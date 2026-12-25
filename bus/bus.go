@@ -1,4 +1,4 @@
-// Package bus is an in-process event bus: an harnesscore.EventSink that
+// Package bus is an in-process event bus: an ardvane.EventSink that
 // fans events out to subscribers, such as a UI streaming a run's progress.
 package bus
 
@@ -6,7 +6,7 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/harnesscore/harnesscore"
+	"github.com/ardvane/ardvane"
 )
 
 // ErrSlow means a subscriber fell behind: its buffer filled up, so it was
@@ -24,7 +24,7 @@ type Bus struct {
 	subs map[*Subscription]struct{}
 }
 
-var _ harnesscore.EventSink = (*Bus)(nil)
+var _ ardvane.EventSink = (*Bus)(nil)
 
 // New returns an empty bus.
 func New() *Bus { return &Bus{subs: make(map[*Subscription]struct{})} }
@@ -32,10 +32,10 @@ func New() *Bus { return &Bus{subs: make(map[*Subscription]struct{})} }
 // Subscription receives events on C until it is closed. C is closed when
 // the subscription ends; Err then says whether events were dropped.
 type Subscription struct {
-	C <-chan harnesscore.Event
+	C <-chan ardvane.Event
 
 	bus   *Bus
-	ch    chan harnesscore.Event
+	ch    chan ardvane.Event
 	runID string
 	err   error // guarded by bus.mu
 }
@@ -46,7 +46,7 @@ func (b *Bus) Subscribe(runID string, buffer int) *Subscription {
 	if buffer <= 0 {
 		buffer = DefaultBuffer
 	}
-	ch := make(chan harnesscore.Event, buffer)
+	ch := make(chan ardvane.Event, buffer)
 	s := &Subscription{C: ch, bus: b, ch: ch, runID: runID}
 	b.mu.Lock()
 	b.subs[s] = struct{}{}
@@ -56,7 +56,7 @@ func (b *Bus) Subscribe(runID string, buffer int) *Subscription {
 
 // Publish delivers e to matching subscribers. A subscriber whose buffer is
 // full is closed with ErrSlow.
-func (b *Bus) Publish(e harnesscore.Event) {
+func (b *Bus) Publish(e ardvane.Event) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for s := range b.subs {

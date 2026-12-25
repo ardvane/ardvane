@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/llm/internal/httpx"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/llm/internal/httpx"
 )
 
 const (
@@ -254,7 +254,7 @@ func decodeResponse(w wireResponse) (llm.Response, error) {
 		case "text":
 			msg.Parts = append(msg.Parts, llm.TextPart(b.Text))
 		case "tool_use":
-			tc, err := httpx.ToolCall(providerName, "toolu_hc_", b.ID, b.Name, b.Input, seen)
+			tc, err := httpx.ToolCall(providerName, "toolu_av_", b.ID, b.Name, b.Input, seen)
 			if err != nil {
 				return llm.Response{}, err
 			}

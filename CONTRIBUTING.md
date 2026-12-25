@@ -1,12 +1,12 @@
 # Contributing
 
-harnesscore is pre-alpha and private. **Outside contributions are not accepted yet.** Before the repository goes public (v0.1.0), we will adopt either a CLA or the DCO, because authors keep the copyright to their contributions (see [AUTHORS](AUTHORS)).
+ardvane is pre-alpha and private. **Outside contributions are not accepted yet.** Before the repository goes public (v0.1.0), we will adopt either a CLA or the DCO, because authors keep the copyright to their contributions (see [AUTHORS](AUTHORS)).
 
 ## Working rules
 
 - **Run `make check` before every push.** It mirrors CI: gofmt, vet, staticcheck, race tests and govulncheck.
 - **Boundary checks are tests.** `boundary_test.go` fails if code names or imports a host product, or imports a third-party package that isn't listed in `allowedDeps`. Adding a dependency is a deliberate decision: core stays on the standard library plus `golang.org/x/sync`, and heavier dependencies live in sub-packages.
-- **Dependencies are rare and deliberate.** harnesscore does not build on any agent framework. A third-party package must be official or clearly well-supported (spec owner, vendor, Go team, a foundation, or a widely used project with several active maintainers), actively maintained, MIT/BSD/Apache/ISC licensed, `govulncheck` clean, preferably pure Go, and not replaceable by the standard library or a small amount of our own code. Record it in `allowedDeps`, scoped to the narrowest package, and explain why in the change.
+- **Dependencies are rare and deliberate.** ardvane does not build on any agent framework. A third-party package must be official or clearly well-supported (spec owner, vendor, Go team, a foundation, or a widely used project with several active maintainers), actively maintained, MIT/BSD/Apache/ISC licensed, `govulncheck` clean, preferably pure Go, and not replaceable by the standard library or a small amount of our own code. Record it in `allowedDeps`, scoped to the narrowest package, and explain why in the change.
 - **Fail closed.** Unknown risk is destructive; a missing approver, guardrail or sandbox stops the run instead of skipping the check.
 - **No global mutable state.** Settings live on the engine, agent or run options, never in package-level variables.
 - **Secrets never enter model context**, events, traces or logs.

@@ -1,4 +1,4 @@
-package harnesscore
+package ardvane
 
 import (
 	"bytes"
@@ -9,7 +9,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/harnesscore/harnesscore/llm"
+	"github.com/ardvane/ardvane/llm"
 )
 
 // JournalSchemaVersion is the schema_version of journal entries this package
@@ -66,7 +66,7 @@ type ToolEntry struct {
 }
 
 // ErrEntryExists is returned by Journal.Put for a position already written.
-var ErrEntryExists = errors.New("harnesscore: journal entry already exists")
+var ErrEntryExists = errors.New("ardvane: journal entry already exists")
 
 // Journal records every model and tool call of a run, keyed by the run and
 // the call's position (State.Seq at the time of the call).

@@ -34,7 +34,7 @@ func Compiler() (*jsonschema.Compiler, error) {
 	return c, nil
 }
 
-const baseID = "https://github.com/harnesscore/harnesscore/schema/"
+const baseID = "https://github.com/ardvane/ardvane/schema/"
 
 var fileName = regexp.MustCompile(`^[a-z_]+\.v[0-9]+\.json$`)
 
@@ -65,7 +65,7 @@ func TestSchemasCompile(t *testing.T) {
 			if err := json.Unmarshal(raw, &meta); err != nil {
 				t.Fatal(err)
 			}
-			wantID := "https://github.com/harnesscore/harnesscore/schema/" + name
+			wantID := "https://github.com/ardvane/ardvane/schema/" + name
 			if meta.ID != wantID || meta.Schema != "https://json-schema.org/draft/2020-12/schema" {
 				t.Errorf("$id=%q $schema=%q, want %q and draft 2020-12", meta.ID, meta.Schema, wantID)
 			}

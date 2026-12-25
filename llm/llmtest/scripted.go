@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/harnesscore/harnesscore/llm"
+	"github.com/ardvane/ardvane/llm"
 )
 
 // Step is one scripted reply: a response, or an error to return instead.

@@ -1,4 +1,4 @@
-package harnesscore_test
+package ardvane_test
 
 // Principle 16: many tenants share one process. Configuration lives on each
 // Engine, and one tenant can't starve another.
@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/harnesscore/harnesscore"
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/store/memstore"
+	"github.com/ardvane/ardvane"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/store/memstore"
 )
 
 type funcClient func(ctx context.Context, req llm.Request) (llm.Response, error)
@@ -33,19 +33,19 @@ func answer(model string) llm.Response {
 // never see each other's settings.
 func TestTwoEnginesRunConcurrently(t *testing.T) {
 	client := funcClient(func(_ context.Context, req llm.Request) (llm.Response, error) { return answer(req.Model), nil })
-	a := newEngine(t, client, memstore.New(), harnesscore.WithPricing(llm.PriceTable{"m": {InputPerMTok: 1e6, OutputPerMTok: 1e6}}))
-	b := newEngine(t, client, memstore.New(), harnesscore.WithPricing(llm.PriceTable{"m": {InputPerMTok: 5e6, OutputPerMTok: 5e6}}),
-		harnesscore.WithLimiter(harnesscore.NewTenantLimiter(harnesscore.Limits{Runs: 2, LLMCalls: 1})))
+	a := newEngine(t, client, memstore.New(), ardvane.WithPricing(llm.PriceTable{"m": {InputPerMTok: 1e6, OutputPerMTok: 1e6}}))
+	b := newEngine(t, client, memstore.New(), ardvane.WithPricing(llm.PriceTable{"m": {InputPerMTok: 5e6, OutputPerMTok: 5e6}}),
+		ardvane.WithLimiter(ardvane.NewTenantLimiter(ardvane.Limits{Runs: 2, LLMCalls: 1})))
 
 	var wg sync.WaitGroup
 	errs := make(chan error, 100)
 	for i := range 25 {
 		for _, c := range []struct {
-			e    *harnesscore.Engine
+			e    *ardvane.Engine
 			cost float64
 		}{{a, 2}, {b, 10}} {
 			wg.Go(func() {
-				st, err := c.e.Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x", Tenant: fmt.Sprint("t", i%3)})
+				st, err := c.e.Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x", Tenant: fmt.Sprint("t", i%3)})
 				if err != nil {
 					errs <- err
 				} else if st.CostUSD != c.cost {
@@ -82,13 +82,13 @@ func TestNoisyNeighbour(t *testing.T) {
 		return answer(req.Model), nil
 	})
 	e := newEngine(t, provider, memstore.New(),
-		harnesscore.WithLimiter(harnesscore.NewTenantLimiter(harnesscore.Limits{LLMCalls: capacity / 2})))
+		ardvane.WithLimiter(ardvane.NewTenantLimiter(ardvane.Limits{LLMCalls: capacity / 2})))
 
 	var wg sync.WaitGroup
 	var aFailed atomic.Int32
 	for range 100 {
 		wg.Go(func() {
-			if _, err := e.Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x", Tenant: "noisy"}); err != nil {
+			if _, err := e.Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x", Tenant: "noisy"}); err != nil {
 				aFailed.Add(1)
 			}
 		})
@@ -98,7 +98,7 @@ func TestNoisyNeighbour(t *testing.T) {
 	var slowest time.Duration
 	for range 5 {
 		start := time.Now()
-		if _, err := e.Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x", Tenant: "quiet"}); err != nil {
+		if _, err := e.Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x", Tenant: "quiet"}); err != nil {
 			t.Errorf("quiet tenant's run failed: %v", err)
 		}
 		slowest = max(slowest, time.Since(start))
@@ -127,7 +127,7 @@ func TestRetryStormIsBounded(t *testing.T) {
 	e := newEngine(t, provider, memstore.New())
 	var wg sync.WaitGroup
 	for range 20 {
-		wg.Go(func() { _, _ = e.Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x"}) })
+		wg.Go(func() { _, _ = e.Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x"}) })
 	}
 	wg.Wait()
 	if got := calls.Load(); got != 20*3 {

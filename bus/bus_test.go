@@ -5,15 +5,15 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/harnesscore/harnesscore"
-	"github.com/harnesscore/harnesscore/bus"
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/llm/llmtest"
-	"github.com/harnesscore/harnesscore/store/memstore"
+	"github.com/ardvane/ardvane"
+	"github.com/ardvane/ardvane/bus"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/llm/llmtest"
+	"github.com/ardvane/ardvane/store/memstore"
 )
 
-func ev(run string) harnesscore.Event {
-	return harnesscore.Event{Type: harnesscore.EventRunStarted, RunID: run}
+func ev(run string) ardvane.Event {
+	return ardvane.Event{Type: ardvane.EventRunStarted, RunID: run}
 }
 
 func TestFiltersByRun(t *testing.T) {
@@ -63,19 +63,19 @@ func TestCloseIsIdempotent(t *testing.T) {
 func TestStreamsARun(t *testing.T) {
 	b := bus.New()
 	sub := b.Subscribe("run-1", 0)
-	e, err := harnesscore.New(llmtest.NewScripted(llmtest.Reply(llm.TextPart("hi"))), memstore.New(), harnesscore.WithEvents(b))
+	e, err := ardvane.New(llmtest.NewScripted(llmtest.Reply(llm.TextPart("hi"))), memstore.New(), ardvane.WithEvents(b))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Run(context.Background(), harnesscore.RunSpec{RunID: "run-1", Model: "m", Input: "x"}); err != nil {
+	if _, err := e.Run(context.Background(), ardvane.RunSpec{RunID: "run-1", Model: "m", Input: "x"}); err != nil {
 		t.Fatal(err)
 	}
 	sub.Close()
-	var types []harnesscore.EventType
+	var types []ardvane.EventType
 	for e := range sub.C {
 		types = append(types, e.Type)
 	}
-	if len(types) != 3 || types[2] != harnesscore.EventRunCompleted {
+	if len(types) != 3 || types[2] != ardvane.EventRunCompleted {
 		t.Errorf("events = %v", types)
 	}
 }

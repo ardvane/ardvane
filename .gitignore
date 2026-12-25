@@ -11,7 +11,7 @@ coverage.*
 
 # Session transcripts can contain sensitive data (only sessions are ignored;
 # config, skills and AGENTS.md in a project folder are meant to be committed).
-.harnesscore/sessions/
+.ardvane/sessions/
 
 # Local secrets.
 .env

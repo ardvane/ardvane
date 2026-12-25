@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/harnesscore/harnesscore/schema/checkpoint.v1.json",
+  "$id": "https://github.com/ardvane/ardvane/schema/checkpoint.v1.json",
   "title": "Checkpoint",
-  "description": "A saved run state (Go: harnesscore.Checkpoint). Everything needed to resume the run. Unknown fields must be ignored by readers.",
+  "description": "A saved run state (Go: ardvane.Checkpoint). Everything needed to resume the run. Unknown fields must be ignored by readers.",
   "type": "object",
   "required": ["schema_version", "version", "state"],
   "properties": {

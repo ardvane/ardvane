@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/harnesscore/harnesscore/llm/auto"
+	"github.com/ardvane/ardvane/llm/auto"
 )
 
 // fakeProvider is an OpenAI-compatible server (also Ollama's /api/tags).
@@ -139,7 +139,7 @@ func TestGivesUpAfterThreeProbes(t *testing.T) {
 	srv := f.serve(t)
 	_, err := auto.FromEnv(context.Background(), env(map[string]string{"DEEPSEEK_API_KEY": "k"}),
 		auto.WithBaseURL("deepseek", srv.URL+"/v1"), noOllama(t))
-	if err == nil || len(f.probed) != 3 || !strings.Contains(err.Error(), "HARNESSCORE_MODEL") {
+	if err == nil || len(f.probed) != 3 || !strings.Contains(err.Error(), "ARDVANE_MODEL") {
 		t.Fatalf("err %v, probed %v", err, f.probed)
 	}
 }
@@ -169,7 +169,7 @@ func TestOllamaNeverPicksCloudModels(t *testing.T) {
 func TestExplicitModelIsProbedNotListed(t *testing.T) {
 	f := &fakeProvider{models: []string{"gpt-4o"}}
 	srv := f.serve(t)
-	opts := []auto.Option{env(map[string]string{"OPENAI_API_KEY": "k", "HARNESSCORE_MODEL": "my-model"}), auto.WithBaseURL("openai", srv.URL+"/v1"), noOllama(t)}
+	opts := []auto.Option{env(map[string]string{"OPENAI_API_KEY": "k", "ARDVANE_MODEL": "my-model"}), auto.WithBaseURL("openai", srv.URL+"/v1"), noOllama(t)}
 	c, err := auto.FromEnv(context.Background(), opts...)
 	if err != nil || c.Model != "my-model" || f.listed != 0 || !slices.Equal(f.probed, []string{"my-model"}) {
 		t.Fatalf("%v, %+v, listed %d, probed %v", err, c, f.listed, f.probed)
@@ -184,7 +184,7 @@ func TestExplicitModelIsProbedNotListed(t *testing.T) {
 func TestExplicitProvider(t *testing.T) {
 	f := &fakeProvider{models: []string{"deepseek-chat"}}
 	srv := f.serve(t)
-	vars := map[string]string{"OPENAI_API_KEY": "k1", "DEEPSEEK_API_KEY": "k2", "HARNESSCORE_PROVIDER": "deepseek"}
+	vars := map[string]string{"OPENAI_API_KEY": "k1", "DEEPSEEK_API_KEY": "k2", "ARDVANE_PROVIDER": "deepseek"}
 	c, err := auto.FromEnv(context.Background(), env(vars), auto.WithBaseURL("deepseek", srv.URL+"/v1"), noOllama(t))
 	if err != nil || c.Provider != "deepseek" || f.authKey != "k2" {
 		t.Fatalf("%v, %+v", err, c)

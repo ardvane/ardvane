@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/llm/internal/httpx"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/llm/internal/httpx"
 )
 
 // Preset describes one provider that speaks this wire format.

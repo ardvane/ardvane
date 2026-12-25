@@ -11,22 +11,22 @@ import (
 )
 
 // dirName is the project folder the CLI keeps its sessions in.
-const dirName = ".harnesscore"
+const dirName = ".ardvane"
 
 // maxInstructions caps how much of AGENTS.md goes into the system prompt.
 const maxInstructions = 32 << 10
 
 // project is the folder the CLI works on: the agent's tools are confined to
-// root, and sessions live in root/.harnesscore.
+// root, and sessions live in root/.ardvane.
 type project struct {
 	root string
 	dir  string
 }
 
-// findProject walks up from start looking for a .harnesscore folder, like
+// findProject walks up from start looking for a .ardvane folder, like
 // git looks for .git. Without one, start is the project. It never walks up
 // into the home folder itself (unless start is the home folder): a stray
-// ~/.harnesscore must not turn every folder below it into one project whose
+// ~/.ardvane must not turn every folder below it into one project whose
 // tools can read the whole home folder.
 func findProject(start, home string) (project, error) {
 	start, err := filepath.Abs(start)
@@ -49,7 +49,7 @@ func findProject(start, home string) (project, error) {
 
 func (p project) sessionsDir() string { return filepath.Join(p.dir, "sessions") }
 
-// ensure creates the .harnesscore folder. Its own .gitignore keeps sessions
+// ensure creates the .ardvane folder. Its own .gitignore keeps sessions
 // out of git, because transcripts can contain sensitive data; the user's
 // .gitignore is never touched.
 func (p project) ensure() error {
@@ -67,7 +67,7 @@ func (p project) ensure() error {
 }
 
 // instructions returns the project's AGENTS.md (in the project folder or in
-// .harnesscore), capped, or "".
+// .ardvane), capped, or "".
 func (p project) instructions() string {
 	for _, path := range []string{filepath.Join(p.dir, "AGENTS.md"), filepath.Join(p.root, "AGENTS.md")} {
 		f, err := os.Open(path)
