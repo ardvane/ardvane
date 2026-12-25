@@ -1,6 +1,13 @@
 # Contributing
 
-ardvane is pre-alpha and private. **Outside contributions are not accepted yet.** Before the repository goes public (v0.1.0), we will adopt either a CLA or the DCO, because authors keep the copyright to their contributions (see [AUTHORS](AUTHORS)).
+Thank you for helping with Ardvane. Bug reports, ideas and pull requests are welcome.
+
+## Before you start
+
+- **Bigger changes: open an issue first**, so we can agree on the approach before you spend time on it. Small fixes can go straight to a pull request.
+- **Security issues: don't open a public issue.** See [SECURITY.md](SECURITY.md).
+- **Sign the CLA once.** Ardvane uses a [Contributor License Agreement](CLA.md). Authors keep the copyright to their contributions (see [AUTHORS](AUTHORS)), and the CLA lets the project keep its licensing options open. When you open your first pull request, a bot asks you to sign by posting one comment.
+- **Add yourself to [AUTHORS](AUTHORS)** in your first pull request if you like.
 
 ## Working rules
 
