@@ -20,19 +20,30 @@ env:
 
 jobs:
   test:
-    name: test (go ${{ matrix.go }})
+    name: test (go ${{ matrix.name }})
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        # Oldest supported (go.mod) and latest stable.
-        go: ["1.27.x", "stable"]
+        include:
+          # The oldest supported Go: exactly the version go.mod requires. Read
+          # from go.mod so it can't drift (a "1.27.x" pattern silently used the
+          # runner's preinstalled 1.27.4 after go.mod moved to 1.27.5).
+          - name: go.mod
+            version-file: go.mod
+          - name: stable
+            version: stable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ${{ matrix.go }}
+          go-version: ${{ matrix.version }}
+          go-version-file: ${{ matrix.version-file }}
+          # Don't settle for an older Go preinstalled on the runner.
+          check-latest: true
+      - name: Go version
+        run: go version
       - name: gofmt
         run: make fmt
       - name: go vet
@@ -53,6 +64,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
+          check-latest: true
       - name: staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@${STATICCHECK_VERSION} ./...
       - name: govulncheck
