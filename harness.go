@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -48,6 +49,10 @@ type Engine struct {
 	interceptors []tools.Interceptor
 	approver     Approver
 	approvalFor  []tools.Risk
+	budget       Budget
+	stuck        StuckPolicy
+	validator    Validator
+	maxFixes     int
 
 	mu     sync.Mutex
 	active map[string]context.CancelCauseFunc
@@ -101,6 +106,8 @@ func New(client llm.Client, store Store, opts ...Option) (*Engine, error) {
 		logger:      slog.Default(),
 		maxTurns:    DefaultMaxTurns,
 		approvalFor: []tools.Risk{tools.RiskDestructive},
+		stuck:       DefaultStuckPolicy(),
+		maxFixes:    DefaultMaxFixes,
 		active:      make(map[string]context.CancelCauseFunc),
 	}
 	for _, o := range opts {
@@ -119,6 +126,15 @@ func New(client llm.Client, store Store, opts ...Option) (*Engine, error) {
 		e.maxTurns = DefaultMaxTurns
 	}
 	e.retry = e.retry.normalized()
+	if err := e.budget.validate(); err != nil {
+		return nil, fmt.Errorf("harnesscore: WithBudget: %w", err)
+	}
+	if e.stuck.Warn < 0 || e.stuck.Fail < 0 {
+		return nil, errors.New("harnesscore: WithStuckPolicy: counts must not be negative")
+	}
+	if e.maxFixes < 0 {
+		return nil, errors.New("harnesscore: WithMaxFixes must not be negative")
+	}
 	return e, nil
 }
 
@@ -141,6 +157,17 @@ type RunSpec struct {
 	Tools     tools.Source
 	MaxTurns  int
 	MaxTokens int
+	// Budget caps what the run may spend. Its set fields override the
+	// Engine's WithBudget.
+	Budget Budget
+	// PlanPrompt, if set, adds a plan stage: the model is first asked for a
+	// plan with this instruction (DefaultPlanPrompt is a good start), then
+	// told to carry it out. See Stage.
+	PlanPrompt string
+	// ReportPrompt, if set, adds a report stage: when the model has
+	// finished working, it is asked for its final answer with this
+	// instruction, for example the format the answer should take.
+	ReportPrompt string
 }
 
 // Run starts a run and drives it until it completes, fails or is
@@ -160,6 +187,10 @@ func (e *Engine) Run(ctx context.Context, spec RunSpec) (State, error) {
 	case len(msgs) == 0:
 		return State{}, errors.New("harnesscore: RunSpec needs Input or Messages")
 	}
+	if msgs[len(msgs)-1].Role == llm.RoleAssistant {
+		// Its tool calls would run without the model having been asked.
+		return State{}, errors.New("harnesscore: RunSpec.Messages must not end with an assistant message")
+	}
 	if spec.RunID == "" {
 		spec.RunID = newRunID()
 	}
@@ -169,20 +200,31 @@ func (e *Engine) Run(ctx context.Context, spec RunSpec) (State, error) {
 	if spec.MaxTokens < 0 {
 		return State{}, errors.New("harnesscore: RunSpec.MaxTokens must not be negative")
 	}
+	budget := spec.Budget.or(e.budget)
+	if err := budget.validate(); err != nil {
+		return State{}, fmt.Errorf("harnesscore: RunSpec.Budget: %w", err)
+	}
+	if budget.CostUSD > 0 {
+		if _, ok := e.pricing.Cost(spec.Model, llm.Usage{}); !ok {
+			return State{}, fmt.Errorf("harnesscore: the run has a cost budget, but the Engine has no price for model %q (see WithPricing)", spec.Model)
+		}
+	}
+	stage := StageAct
+	if spec.PlanPrompt != "" {
+		stage = StagePlan
+		msgs = append(slices.Clip(msgs), llm.UserText(spec.PlanPrompt))
+	}
 	now := time.Now().UTC()
 	st := State{
 		RunID: spec.RunID, Tenant: spec.Tenant, Status: StatusRunning,
 		Model: spec.Model, System: spec.System, Messages: msgs,
 		MaxTurns: spec.MaxTurns, MaxTokens: spec.MaxTokens,
+		Budget: budget, Stage: stage, ReportPrompt: spec.ReportPrompt,
 		CreatedAt: now, UpdatedAt: now,
 	}
 	probe := llm.Request{Model: st.Model, Messages: st.Messages}
 	if err := probe.Validate(); err != nil {
 		return State{}, fmt.Errorf("harnesscore: invalid RunSpec: %w", err)
-	}
-	if msgs[len(msgs)-1].Role == llm.RoleAssistant {
-		// Its tool calls would run without the model having been asked.
-		return State{}, errors.New("harnesscore: RunSpec.Messages must not end with an assistant message")
 	}
 	return e.drive(ctx, st, 0, spec.Tools, EventRunStarted)
 }
@@ -244,7 +286,12 @@ func (e *Engine) drive(ctx context.Context, st State, version int, src tools.Sou
 	}
 	defer release()
 
-	r := &run{e: e, st: st, version: version, src: src, started: time.Now()}
+	r := &run{e: e, st: st, version: version, src: src, started: time.Now(), baseActiveMS: st.ActiveMS}
+	if w := st.Budget.WallTime; w > 0 {
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeoutCause(ctx, w-time.Duration(st.ActiveMS)*time.Millisecond, errWallTime)
+		defer stop()
+	}
 	if version == 0 {
 		if err := r.save(ctx); err != nil {
 			return State{}, err

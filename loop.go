@@ -22,6 +22,8 @@ type run struct {
 	llmTools []llm.Tool
 	risk     map[string]tools.Risk // effective risk of each offered tool
 	repeat   map[string]bool       // offered tools that are Idempotent
+	// baseActiveMS is State.ActiveMS when this Run or Resume call started.
+	baseActiveMS int64
 }
 
 func (r *run) loop(ctx context.Context) (State, error) {
@@ -32,10 +34,16 @@ func (r *run) loop(ctx context.Context) (State, error) {
 		if ctx.Err() != nil {
 			return r.cancelled(ctx)
 		}
+		if re := r.overBudget(); re != nil {
+			return r.fail(ctx, re)
+		}
 		// Tool calls the model asked for and that have no results yet. After
 		// a crash, a run resumes here; the journal keeps finished calls from
 		// running twice.
 		if calls := r.pendingCalls(); len(calls) > 0 {
+			if re := r.overToolBudget(len(calls)); re != nil {
+				return r.fail(ctx, re)
+			}
 			suspend, err := r.approve(ctx, calls)
 			if err != nil {
 				return r.stop(ctx, err)
@@ -44,9 +52,13 @@ func (r *run) loop(ctx context.Context) (State, error) {
 				return r.suspend(ctx)
 			}
 			fault := r.toolStep(ctx, calls)
+			stuck := r.checkStuck(fault == nil)
 			// Save before acting on a fault: the results are what happened.
 			if err := r.save(ctx); err != nil {
 				return r.stop(ctx, err)
+			}
+			if fault == nil {
+				fault = stuck
 			}
 			if fault != nil {
 				return r.fail(ctx, fault)
@@ -61,12 +73,22 @@ func (r *run) loop(ctx context.Context) (State, error) {
 			return r.stop(ctx, err)
 		}
 		if len(resp.Message.ToolCalls()) == 0 {
-			// The final reply is saved with the run's outcome, in one
-			// checkpoint. A crash before that replays the reply from the
-			// journal and decides again.
+			// The final reply is saved with the run's outcome, or with the
+			// next stage's instruction, in one checkpoint. A crash before
+			// that replays the reply from the journal and decides again.
 			switch resp.StopReason {
 			case llm.StopEndTurn:
-				return r.complete(ctx, resp.Message.Text())
+				next, err := r.advance(ctx, resp.Message.Text())
+				if err != nil {
+					return r.stop(ctx, err)
+				}
+				if !next {
+					return r.complete(ctx, resp.Message.Text())
+				}
+				if err := r.save(ctx); err != nil {
+					return r.stop(ctx, err)
+				}
+				continue
 			case llm.StopMaxTokens:
 				return r.fail(ctx, &RunError{Kind: FailTruncated, Message: "the final reply was cut off at max_tokens; raise MaxTokens"})
 			case llm.StopRefusal:
@@ -75,10 +97,36 @@ func (r *run) loop(ctx context.Context) (State, error) {
 				return r.fail(ctx, &RunError{Kind: FailUnexpectedStop, Message: fmt.Sprintf("the model stopped with %q and no tool calls", resp.StopReason)})
 			}
 		}
+		if r.st.Stage == StagePlan {
+			// The model went straight to work: there is no plan.
+			r.st.Stage = StageAct
+			r.emit(Event{Type: EventStageStarted, Stage: StageAct})
+		}
 		if err := r.save(ctx); err != nil {
 			return r.stop(ctx, err)
 		}
 	}
+}
+
+// checkStuck looks for the model repeating itself after a tool step: it
+// warns the model (in the conversation, so a resumed run sees the same) or
+// returns the error that fails the run. warn is false when the step failed.
+func (r *run) checkStuck(warn bool) *RunError {
+	p := r.e.stuck
+	if p.Warn == 0 && p.Fail == 0 {
+		return nil
+	}
+	n := repeats(r.st.Messages)
+	switch {
+	case p.Fail > 0 && n >= p.Fail:
+		return &RunError{Kind: FailStuck, Message: fmt.Sprintf(
+			"the model made the same tool calls %d times in a row and got the same results each time", n)}
+	case warn && p.Warn > 0 && n >= p.Warn:
+		r.st.Messages = append(r.st.Messages, llm.UserText(stuckWarning(n)))
+		r.emit(Event{Type: EventStuckWarning, Stuck: &StuckInfo{Repeats: n}})
+		r.e.logger.Warn("harnesscore: model is repeating itself", "run_id", r.st.RunID, "repeats", n)
+	}
+	return nil
 }
 
 // pendingCalls returns the tool calls of the last message if it is the
@@ -389,6 +437,7 @@ func (r *run) toolStep(ctx context.Context, calls []llm.ToolCall) *RunError {
 	}
 	r.st.Messages = append(r.st.Messages, llm.Message{Role: llm.RoleTool, Parts: parts})
 	r.st.Seq += len(calls)
+	r.st.ToolCalls += len(calls)
 	return fault
 }
 
@@ -424,6 +473,9 @@ func (r *run) fail(ctx context.Context, re *RunError) (State, error) {
 }
 
 func (r *run) cancelled(ctx context.Context) (State, error) {
+	if errors.Is(context.Cause(ctx), errWallTime) {
+		return r.fail(ctx, wallTimeErr(r.st.Budget.WallTime))
+	}
 	r.st.Status = StatusCancelled
 	if err := r.save(ctx); err != nil {
 		r.e.logger.ErrorContext(ctx, "harnesscore: could not store cancellation", "run_id", r.st.RunID, "error", err)
@@ -438,7 +490,7 @@ func (r *run) end(t EventType) {
 		Span: &Span{ID: r.st.RunID, Start: r.started.UTC(), DurationMS: time.Since(r.started).Milliseconds()},
 		Run: &RunInfo{
 			Status: r.st.Status, Turns: r.st.Turns, Usage: r.st.Usage,
-			CostUSD: r.st.CostUSD, CostUnknown: r.st.CostUnknown,
+			CostUSD: r.st.CostUSD, CostUnknown: r.st.CostUnknown, ToolCalls: r.st.ToolCalls,
 		},
 	})
 }
@@ -448,6 +500,7 @@ func (r *run) save(ctx context.Context) error {
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
 	defer cancel()
 	r.st.UpdatedAt = time.Now().UTC()
+	r.st.ActiveMS = r.activeTime().Milliseconds()
 	cp := Checkpoint{SchemaVersion: CheckpointSchemaVersion, Version: r.version + 1, State: r.st}
 	if err := r.e.store.Save(sctx, cp); err != nil {
 		return fmt.Errorf("harnesscore: saving checkpoint %d of run %s: %w", cp.Version, r.st.RunID, err)

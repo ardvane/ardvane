@@ -383,7 +383,8 @@ func TestMaxTurns(t *testing.T) {
 		steps = append(steps, llmtest.Reply(call("c"+string(rune('a'+i)), "get_order", `{}`)))
 	}
 	client := llmtest.NewScripted(steps...)
-	st, err := newEngine(t, client, memstore.New(), harnesscore.WithMaxTurns(3)).Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x", Tools: ct.src})
+	// The same call each turn: turn stuck detection off to test the limit alone.
+	st, err := newEngine(t, client, memstore.New(), harnesscore.WithMaxTurns(3), harnesscore.WithStuckPolicy(harnesscore.StuckPolicy{})).Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x", Tools: ct.src})
 	var re *harnesscore.RunError
 	if !errors.As(err, &re) || re.Kind != harnesscore.FailMaxTurns || st.Turns != 3 || len(client.Requests()) != 3 {
 		t.Errorf("turns %d, calls %d, err %v", st.Turns, len(client.Requests()), err)

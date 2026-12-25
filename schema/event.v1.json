@@ -7,7 +7,7 @@
   "required": ["schema_version", "type", "run_id", "time"],
   "properties": {
     "schema_version": { "const": 1 },
-    "type": { "type": "string", "minLength": 1, "description": "run_started, run_resumed, llm_call, tool_call, approval_requested, approval_decided, run_completed, run_failed, run_cancelled or run_suspended; more may be added." },
+    "type": { "type": "string", "minLength": 1, "description": "run_started, run_resumed, llm_call, tool_call, approval_requested, approval_decided, stage_started, validated, stuck_warning, run_completed, run_failed, run_cancelled or run_suspended; more may be added." },
     "run_id": { "type": "string", "minLength": 1 },
     "tenant": { "type": "string" },
     "time": { "type": "string", "format": "date-time" },
@@ -15,6 +15,9 @@
     "llm": { "$ref": "#/$defs/llm" },
     "tool": { "$ref": "#/$defs/tool" },
     "approval": { "$ref": "#/$defs/approval" },
+    "stage": { "enum": ["plan", "act", "report"] },
+    "validation": { "$ref": "#/$defs/validation" },
+    "stuck": { "$ref": "#/$defs/stuck" },
     "run": { "$ref": "#/$defs/run" },
     "error": { "$ref": "checkpoint.v1.json#/$defs/run_error" }
   },
@@ -24,7 +27,10 @@
     { "if": { "properties": { "type": { "enum": ["run_completed", "run_failed", "run_cancelled", "run_suspended"] } } }, "then": { "required": ["span", "run"] } },
     { "if": { "properties": { "type": { "enum": ["approval_requested", "approval_decided"] } } }, "then": { "required": ["approval"] } },
     { "if": { "properties": { "type": { "const": "approval_decided" } } }, "then": { "properties": { "approval": { "required": ["verdict"] } } } },
-    { "if": { "properties": { "type": { "const": "run_failed" } } }, "then": { "required": ["error"] } }
+    { "if": { "properties": { "type": { "const": "run_failed" } } }, "then": { "required": ["error"] } },
+    { "if": { "properties": { "type": { "const": "stage_started" } } }, "then": { "required": ["stage"] } },
+    { "if": { "properties": { "type": { "const": "validated" } } }, "then": { "required": ["validation"] } },
+    { "if": { "properties": { "type": { "const": "stuck_warning" } } }, "then": { "required": ["stuck"] } }
   ],
   "$defs": {
     "span": {
@@ -76,6 +82,21 @@
         "by": { "type": "string" }
       }
     },
+    "validation": {
+      "type": "object",
+      "required": ["ok", "fixes"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "fixes": { "type": "integer", "minimum": 0, "description": "Answers sent back before this one." }
+      }
+    },
+    "stuck": {
+      "type": "object",
+      "required": ["repeats"],
+      "properties": {
+        "repeats": { "type": "integer", "minimum": 1, "description": "Identical turns in a row: the same tool calls with the same results." }
+      }
+    },
     "run": {
       "type": "object",
       "required": ["status", "turns", "usage", "cost_usd"],
@@ -84,7 +105,8 @@
         "turns": { "type": "integer", "minimum": 0 },
         "usage": { "$ref": "checkpoint.v1.json#/$defs/usage" },
         "cost_usd": { "type": "number", "minimum": 0 },
-        "cost_unknown": { "type": "boolean" }
+        "cost_unknown": { "type": "boolean" },
+        "tool_calls": { "type": "integer", "minimum": 0 }
       }
     }
   }

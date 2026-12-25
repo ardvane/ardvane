@@ -8,6 +8,7 @@ One file per decision: `NNNN-short-title.md`, numbered in order, never renumbere
 | [0002](0002-mcp-official-go-sdk.md) | Use the official MCP Go SDK for MCP clients | Accepted |
 | [0003](0003-engine-core.md) | Engine core: checkpoints, a write-once journal, events as the trace | Accepted |
 | [0004](0004-approvals-and-in-doubt-calls.md) | Approvals, idempotency keys and in-doubt tool calls | Accepted |
+| [0005](0005-stages-budgets-and-stuck-detection.md) | The default agent: optional stages, budgets and stuck detection | Accepted |
 
 ## Template
 

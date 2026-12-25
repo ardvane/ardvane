@@ -28,6 +28,10 @@ const (
 
 	EventApprovalRequested EventType = "approval_requested" // a call was sent to the Approver (Approval)
 	EventApprovalDecided   EventType = "approval_decided"   // a call was approved or rejected (Approval)
+
+	EventStageStarted EventType = "stage_started" // the run moved to another stage (Stage)
+	EventValidated    EventType = "validated"     // the Validator checked an answer (Validation)
+	EventStuckWarning EventType = "stuck_warning" // the model was told it is repeating itself (Stuck)
 )
 
 // Event is one thing that happened in a run (schema event.v1.json).
@@ -47,6 +51,12 @@ type Event struct {
 	Tool          *ToolInfo `json:"tool,omitempty"`
 	// Approval is set on approval events.
 	Approval *ApprovalInfo `json:"approval,omitempty"`
+	// Stage is set on stage_started.
+	Stage Stage `json:"stage,omitempty"`
+	// Validation is set on validated.
+	Validation *ValidationInfo `json:"validation,omitempty"`
+	// Stuck is set on stuck_warning.
+	Stuck *StuckInfo `json:"stuck,omitempty"`
 	// Run is set on run-ending events.
 	Run   *RunInfo  `json:"run,omitempty"`
 	Error *RunError `json:"error,omitempty"`
@@ -100,6 +110,19 @@ type ApprovalInfo struct {
 	By      string     `json:"by,omitempty"`
 }
 
+// ValidationInfo describes a Validator's verdict.
+type ValidationInfo struct {
+	OK bool `json:"ok"`
+	// Fixes is how many answers were sent back before this one.
+	Fixes int `json:"fixes"`
+}
+
+// StuckInfo describes a repeated turn.
+type StuckInfo struct {
+	// Repeats is how many identical turns in a row the model made.
+	Repeats int `json:"repeats"`
+}
+
 // RunInfo sums up a run at its end.
 type RunInfo struct {
 	Status      Status    `json:"status"`
@@ -107,6 +130,7 @@ type RunInfo struct {
 	Usage       llm.Usage `json:"usage"`
 	CostUSD     float64   `json:"cost_usd"`
 	CostUnknown bool      `json:"cost_unknown,omitempty"`
+	ToolCalls   int       `json:"tool_calls,omitempty"`
 }
 
 // EventSink receives a run's events. Publish is called synchronously from

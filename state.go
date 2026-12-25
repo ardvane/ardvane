@@ -39,6 +39,9 @@ const (
 	FailStore           FailKind = "store"            // the journal could not be written
 	FailNoApprover      FailKind = "no_approver"      // a call needs approval and the Engine has no Approver
 	FailApproval        FailKind = "approval"         // the Approver failed or returned no valid verdict
+	FailBudget          FailKind = "budget"           // the run used up a Budget limit
+	FailStuck           FailKind = "stuck"            // the model kept repeating the same tool calls (StuckPolicy)
+	FailValidation      FailKind = "validation"       // the Validator kept rejecting the answer, or failed
 )
 
 // RunError is why a run failed. It is stored in the run's state and
@@ -80,8 +83,22 @@ type State struct {
 	Error       *RunError `json:"error,omitempty"`
 	// Approvals holds every approval decision of the run, by tool call ID.
 	Approvals map[string]Decision `json:"approvals,omitempty"`
-	CreatedAt time.Time           `json:"created_at"`
-	UpdatedAt time.Time           `json:"updated_at"`
+	// Budget is the run's spending limits.
+	Budget Budget `json:"budget,omitzero"`
+	// ToolCalls counts tool calls the model made, rejected ones included.
+	ToolCalls int `json:"tool_calls,omitempty"`
+	// ActiveMS is the time spent running, summed over Run and Resume calls.
+	ActiveMS int64 `json:"active_ms,omitempty"`
+	// Stage is the stage the run is in (empty is StageAct).
+	Stage Stage `json:"stage,omitempty"`
+	// Plan is the model's plan, if the run had a plan stage.
+	Plan string `json:"plan,omitempty"`
+	// ReportPrompt is the report-stage instruction, if the run has one.
+	ReportPrompt string `json:"report_prompt,omitempty"`
+	// Fixes counts answers the Validator sent back.
+	Fixes     int       `json:"fixes,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // CheckpointSchemaVersion is the schema_version of checkpoints this package
