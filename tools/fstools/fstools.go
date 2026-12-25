@@ -28,6 +28,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/harnesscore/harnesscore/tools"
@@ -106,6 +107,9 @@ func clean(p string) (string, string) {
 		p = "."
 	}
 	p = strings.ReplaceAll(p, `\`, "/")
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		return "", fmt.Sprintf("%q is in the home folder, outside the project; use paths relative to the project folder, such as . or README.md", p)
+	}
 	if path.IsAbs(p) || (len(p) > 1 && p[1] == ':') {
 		return "", fmt.Sprintf("%q is an absolute path; use a path relative to the project folder", p)
 	}
@@ -155,7 +159,7 @@ func refused(msg string) (tools.Result, error) { return tools.Result{Content: ms
 func openErr(p string, err error) (tools.Result, error) {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return refused(fmt.Sprintf("%s does not exist", p))
+		return refused(fmt.Sprintf("%s does not exist. Use list_dir to see what is in the project; paths are relative to the project folder.", p))
 	case errors.Is(err, fs.ErrPermission):
 		return refused(fmt.Sprintf("%s can't be read (permission denied)", p))
 	default:
@@ -165,9 +169,28 @@ func openErr(p string, err error) (tools.Result, error) {
 }
 
 type readIn struct {
-	Path      string `json:"path"`
-	StartLine int    `json:"start_line"`
-	MaxLines  int    `json:"max_lines"`
+	Path      string  `json:"path"`
+	StartLine flexInt `json:"start_line"`
+	MaxLines  flexInt `json:"max_lines"`
+}
+
+// flexInt is a whole number the model may also send as a string ("400"):
+// small models often do, and for a read-only tool refusing the whole call
+// over it helps no one. Anything else is still an error.
+type flexInt int
+
+func (n *flexInt) UnmarshalJSON(data []byte) error {
+	s := strings.Trim(strings.TrimSpace(string(data)), `"`)
+	if s == "" || s == "null" {
+		*n = 0
+		return nil
+	}
+	v, err := strconv.Atoi(s)
+	if err != nil {
+		return fmt.Errorf("want a whole number, got %s", data)
+	}
+	*n = flexInt(v)
+	return nil
 }
 
 func (f *FS) readFile(_ context.Context, in readIn) (tools.Result, error) {
@@ -199,8 +222,8 @@ func (f *FS) readFile(_ context.Context, in readIn) (tools.Result, error) {
 		return refused(fmt.Sprintf("%s is a binary file; only text files can be read", p))
 	}
 
-	start := max(in.StartLine, 1)
-	n := in.MaxLines
+	start := max(int(in.StartLine), 1)
+	n := int(in.MaxLines)
 	if n <= 0 {
 		n = defaultMaxLines
 	}

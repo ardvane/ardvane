@@ -24,17 +24,17 @@ import (
 	"time"
 
 	"github.com/harnesscore/harnesscore"
+	"github.com/harnesscore/harnesscore/internal/livetest"
 	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/llm/openaicompat"
 	"github.com/harnesscore/harnesscore/store/filestore"
 	"github.com/harnesscore/harnesscore/tools"
 )
 
 const (
-	killChildEnv     = "HARNESSCORE_KILL_TEST_DIR"
-	killLiveModelEnv = "HARNESSCORE_KILL_LIVE_MODEL"
-	killRunID        = "run-kill"
-	killTurns        = 6
+	killChildEnv = "HARNESSCORE_KILL_TEST_DIR"
+	killLiveEnv  = "HARNESSCORE_KILL_LIVE"
+	killRunID    = "run-kill"
+	killTurns    = 6
 )
 
 func TestKillMidRunResumesWithoutRepeatingWrites(t *testing.T) {
@@ -256,17 +256,15 @@ func runKillChild(t *testing.T, dir string) {
 	})
 	var model llm.Client = client
 	modelName, input := "m", "charge six times"
-	if live := os.Getenv(killLiveModelEnv); live != "" {
-		// The live test: a real local model decides what to call.
-		oc, err := openaicompat.New(openaicompat.Ollama(), "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		model, modelName = oc, live
+	opts := []harnesscore.Option{harnesscore.WithLogger(quietLogger())}
+	if os.Getenv(killLiveEnv) != "" {
+		// The live test: a real model decides what to call.
+		model, modelName, _ = livetest.Model(t)
+		opts = append(opts, livetest.Options()...)
 		input = "Charge the customer three times, with amounts 10, 20 and 30: one call to the charge tool per amount, " +
 			"passing the amount as n. When all three are done, reply with exactly: all done"
 	}
-	e, err := harnesscore.New(model, store, harnesscore.WithLogger(quietLogger()))
+	e, err := harnesscore.New(model, store, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,33 +11,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/harnesscore/harnesscore"
-	"github.com/harnesscore/harnesscore/llm/openaicompat"
+	"github.com/harnesscore/harnesscore/internal/livetest"
 	"github.com/harnesscore/harnesscore/store/memstore"
 	"github.com/harnesscore/harnesscore/tools"
 )
 
 func TestLiveEngineCrashAndResume(t *testing.T) {
-	if resp, err := http.Get("http://localhost:11434/api/tags"); err != nil {
-		t.Skip("Ollama is not running")
-	} else {
-		resp.Body.Close()
-	}
-	model := os.Getenv("HARNESSCORE_OLLAMA_MODEL")
-	if model == "" {
-		model = "llama3.2:latest"
-	}
-	client, err := openaicompat.New(openaicompat.Ollama(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	client, model, _ := livetest.Model(t)
 
 	var runs atomic.Int32
 	type in struct {
@@ -67,7 +53,7 @@ func TestLiveEngineCrashAndResume(t *testing.T) {
 		Input:  "What is the weather in Lahore today?",
 		Tools:  src,
 	}
-	first, err := harnesscore.New(client, store, harnesscore.WithEvents(rec))
+	first, err := harnesscore.New(client, store, append(livetest.Options(), harnesscore.WithEvents(rec))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +67,7 @@ func TestLiveEngineCrashAndResume(t *testing.T) {
 	}
 
 	store.failAt = 0
-	second, err := harnesscore.New(client, store, harnesscore.WithEvents(rec))
+	second, err := harnesscore.New(client, store, append(livetest.Options(), harnesscore.WithEvents(rec))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,19 +98,7 @@ func TestLiveEngineCrashAndResume(t *testing.T) {
 // refund; on resume the refund is not repeated and the real model is told
 // its outcome is unknown.
 func TestLiveApprovalAndInDoubtRefund(t *testing.T) {
-	if resp, err := http.Get("http://localhost:11434/api/tags"); err != nil {
-		t.Skip("Ollama is not running")
-	} else {
-		resp.Body.Close()
-	}
-	model := os.Getenv("HARNESSCORE_OLLAMA_MODEL")
-	if model == "" {
-		model = "llama3.2:latest"
-	}
-	client, err := openaicompat.New(openaicompat.Ollama(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	client, model, _ := livetest.Model(t)
 	var refunds, asked atomic.Int32
 	// No arguments: small local models fill argument schemas unreliably,
 	// and this test is about approval and crash handling, not formatting.
@@ -155,7 +129,7 @@ func TestLiveApprovalAndInDoubtRefund(t *testing.T) {
 		Input:  "Please refund my latest order.",
 		Tools:  src,
 	}
-	first, _ := harnesscore.New(client, store, harnesscore.WithApprover(approver), harnesscore.WithEvents(rec))
+	first, _ := harnesscore.New(client, store, append(livetest.Options(), harnesscore.WithApprover(approver), harnesscore.WithEvents(rec))...)
 	st, err := first.Run(ctx, spec)
 	if st.Status == harnesscore.StatusCompleted {
 		t.Skipf("the model answered without calling the tool: %q", st.Output)
@@ -165,7 +139,7 @@ func TestLiveApprovalAndInDoubtRefund(t *testing.T) {
 	}
 	t.Logf("first run stopped as if the process died during the refund: %v", err)
 
-	second, _ := harnesscore.New(client, store, harnesscore.WithApprover(approver), harnesscore.WithEvents(rec))
+	second, _ := harnesscore.New(client, store, append(livetest.Options(), harnesscore.WithApprover(approver), harnesscore.WithEvents(rec))...)
 	st, err = second.Resume(ctx, st.RunID, src)
 	if err != nil {
 		t.Fatalf("resume: %v", err)
@@ -193,19 +167,7 @@ func TestLiveApprovalAndInDoubtRefund(t *testing.T) {
 // TestLiveStagesAndBudgets runs the full plan → act → report → validate
 // path on a real model, then checks that a token budget stops a run.
 func TestLiveStagesAndBudgets(t *testing.T) {
-	if resp, err := http.Get("http://localhost:11434/api/tags"); err != nil {
-		t.Skip("Ollama is not running")
-	} else {
-		resp.Body.Close()
-	}
-	model := os.Getenv("HARNESSCORE_OLLAMA_MODEL")
-	if model == "" {
-		model = "llama3.2:latest"
-	}
-	client, err := openaicompat.New(openaicompat.Ollama(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	client, model, _ := livetest.Model(t)
 	var lookups atomic.Int32
 	src, err := tools.NewStatic(tools.Func(tools.Def{
 		Name:        "get_order_status",
@@ -239,7 +201,7 @@ func TestLiveStagesAndBudgets(t *testing.T) {
 		return harnesscore.Validation{OK: true}, nil
 	})
 	rec := &recorder{}
-	e, err := harnesscore.New(client, memstore.New(), harnesscore.WithEvents(rec), harnesscore.WithValidator(v))
+	e, err := harnesscore.New(client, memstore.New(), append(livetest.Options(), harnesscore.WithEvents(rec), harnesscore.WithValidator(v))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,15 +230,17 @@ func TestLiveStagesAndBudgets(t *testing.T) {
 		t.Errorf("lookups %d, checks %d, stage %s", lookups.Load(), checks.Load(), st.Stage)
 	}
 
-	// A budget smaller than one turn stops the run after its first call.
+	// A budget smaller than any real call (10 tokens) stops the run after
+	// its first call. (Gemini's first call here takes only ~40 tokens, so
+	// a looser budget lets a second call through, as designed.)
 	st, err = e.Run(ctx, harnesscore.RunSpec{
 		Model: model, Input: "When will my order arrive?", Tools: src,
-		Budget: harnesscore.Budget{Tokens: 50},
+		Budget: harnesscore.Budget{Tokens: 10},
 	})
-	t.Logf("budget run: status=%s turns=%d err=%v", st.Status, st.Turns, err)
+	t.Logf("budget run: status=%s turns=%d usage=%+v err=%v", st.Status, st.Turns, st.Usage, err)
 	var re *harnesscore.RunError
-	if st.Status == harnesscore.StatusCompleted {
-		t.Skip("the model answered in one call, so the budget had nothing to stop")
+	if st.Status == harnesscore.StatusCompleted && st.Turns == 1 {
+		t.Skip("the model answered without a tool call, so there was no second call to stop")
 	}
 	if !errors.As(err, &re) || re.Kind != harnesscore.FailBudget || st.Turns != 1 {
 		t.Errorf("want a budget failure after one turn, got %v (turns %d)", err, st.Turns)

@@ -9,33 +9,20 @@ package mcp
 
 import (
 	"context"
-	"net/http"
-	"os"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/harnesscore/harnesscore/internal/livetest"
 	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/llm/openaicompat"
 	"github.com/harnesscore/harnesscore/tools"
 )
 
 func TestLiveModelCallsMCPTool(t *testing.T) {
-	if resp, err := http.Get("http://localhost:11434/api/tags"); err != nil {
-		t.Skip("Ollama is not running")
-	} else {
-		resp.Body.Close()
-	}
-	model := os.Getenv("HARNESSCORE_OLLAMA_MODEL")
-	if model == "" {
-		model = "llama3.2:latest"
-	}
-	client, err := openaicompat.New(openaicompat.Ollama(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	client, model, _ := livetest.Model(t)
 
 	s := &seen{}
 	serverT, clientT := sdk.NewInMemoryTransports()
@@ -75,6 +62,14 @@ func TestLiveModelCallsMCPTool(t *testing.T) {
 			t.Fatal("model still calling tools after 4 rounds")
 		}
 		resp, err := client.Chat(ctx, req)
+		var le *llm.Error
+		if errors.As(err, &le) && le.Kind == llm.ErrRateLimit && le.RetryAfter > 0 && le.RetryAfter < time.Minute {
+			// A free tier's per-minute limit: wait as asked, once (the
+			// engine does this itself; this test calls the client directly).
+			t.Logf("rate limited; waiting %s as the provider asked", le.RetryAfter.Round(time.Second))
+			time.Sleep(le.RetryAfter)
+			resp, err = client.Chat(ctx, req)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
