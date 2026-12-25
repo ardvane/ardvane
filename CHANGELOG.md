@@ -4,6 +4,9 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+- Contribution flow: branches named `feature/`, `bugfix/`, `fix/`, `docs/`, `chore/` or `release/` (checked by a `branch-name` workflow), a pull request template, and a "Branches and pull requests" guide in CONTRIBUTING.
+
 ## [0.1.0] - 2026-12-25
 
 The first public release.
