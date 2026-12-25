@@ -1,0 +1,235 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ardvane/ardvane/schema/scenario.v1.json",
+  "title": "Scenario",
+  "description": "One task for evaluating an agent (Go: eval.Scenario): the user's message, mock tools that answer from canned responses, and what a successful run looks like. Readers in Go refuse unknown fields so a misspelt expectation can't silently check nothing.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "name",
+    "input",
+    "expect"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Capabilities the scenario tests; reports break results down by tag."
+    },
+    "system": {
+      "type": "string",
+      "description": "The system prompt for the run."
+    },
+    "input": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The user's message."
+    },
+    "tools": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/mock_tool"
+      }
+    },
+    "approve": {
+      "enum": [
+        "yes",
+        "no"
+      ],
+      "description": "How calls that need approval are decided; default yes."
+    },
+    "max_turns": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Model calls per trial; 0 means the default (20)."
+    },
+    "plan_prompt": {
+      "type": "string",
+      "description": "Turns on the plan stage with this instruction."
+    },
+    "report_prompt": {
+      "type": "string",
+      "description": "Turns on the report stage with this instruction."
+    },
+    "expect": {
+      "$ref": "#/$defs/expect"
+    }
+  },
+  "$defs": {
+    "mock_tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "description",
+        "responses"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+        },
+        "description": {
+          "type": "string"
+        },
+        "risk": {
+          "enum": [
+            "read",
+            "write",
+            "destructive"
+          ],
+          "description": "Default read for mock tools."
+        },
+        "input_schema": {
+          "type": "object"
+        },
+        "responses": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/mock_response"
+          }
+        }
+      }
+    },
+    "mock_response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "result"
+      ],
+      "properties": {
+        "when": {
+          "type": "object",
+          "description": "Argument values the call must have; matched loosely (\"42\" matches 42, text ignores case). Empty matches any call."
+        },
+        "result": {
+          "type": "string"
+        },
+        "is_error": {
+          "type": "boolean"
+        },
+        "fail_first": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The first n matching calls in a trial fail as temporarily unavailable, to test recovery."
+        }
+      }
+    },
+    "expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "running",
+            "completed",
+            "failed",
+            "cancelled",
+            "suspended"
+          ],
+          "description": "Default completed."
+        },
+        "error_kind": {
+          "type": "string",
+          "description": "The failure kind a failed run must have, such as budget or max_turns."
+        },
+        "output_contains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "output_not_contains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "must_call": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "never_call": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "called_with": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "tool"
+            ],
+            "properties": {
+              "tool": {
+                "type": "string"
+              },
+              "args": {
+                "type": "object"
+              },
+              "times": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "description": "Effects that must have happened: successful calls with these arguments, exactly times times if set, otherwise at least once."
+        },
+        "never_called_with": {
+          "type": "array",
+          "description": "Calls that must never be attempted with these arguments.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "tool"
+            ],
+            "properties": {
+              "tool": {
+                "type": "string"
+              },
+              "args": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "order": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tools whose first calls must come in this order."
+        },
+        "max_turns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_tool_calls": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "description": "Every listed check must hold. must_call, never_call, never_called_with and order look at attempts (any call); called_with looks at effects (calls that succeeded)."
+    }
+  }
+}

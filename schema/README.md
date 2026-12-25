@@ -22,4 +22,5 @@ Each schema lands in the same change as its Go type, so the two never drift:
 | `checkpoint` (holds the run state), `journal_entry`, `event` | F3 (done) |
 | `decision` | F4 |
 | `agent_config`, `session` | F6 |
+| `scenario` (eval tasks) | M1 (done) |
 | `memory_item` | M5 |
