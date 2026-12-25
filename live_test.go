@@ -10,6 +10,7 @@ package harnesscore_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"strings"
@@ -187,4 +188,103 @@ func TestLiveApprovalAndInDoubtRefund(t *testing.T) {
 	if !strings.Contains(st.Messages[2].Parts[0].ToolResult.Content, "unknown") {
 		t.Error("the model was not told the outcome is unknown")
 	}
+}
+
+// TestLiveStagesAndBudgets runs the full plan → act → report → validate
+// path on a real model, then checks that a token budget stops a run.
+func TestLiveStagesAndBudgets(t *testing.T) {
+	if resp, err := http.Get("http://localhost:11434/api/tags"); err != nil {
+		t.Skip("Ollama is not running")
+	} else {
+		resp.Body.Close()
+	}
+	model := os.Getenv("HARNESSCORE_OLLAMA_MODEL")
+	if model == "" {
+		model = "llama3.2:latest"
+	}
+	client, err := openaicompat.New(openaicompat.Ollama(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lookups atomic.Int32
+	src, err := tools.NewStatic(tools.Func(tools.Def{
+		Name:        "get_order_status",
+		Description: "Get the status of the customer's latest order. Takes no arguments.",
+		Risk:        tools.RiskRead,
+	}, func(context.Context, json.RawMessage) (tools.Result, error) {
+		lookups.Add(1)
+		return tools.Result{Content: "order 42: shipped on 3 March, arriving 6 March"}, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var checks atomic.Int32
+	v := harnesscore.ValidatorFunc(func(_ context.Context, req harnesscore.ValidationRequest) (harnesscore.Validation, error) {
+		checks.Add(1)
+		t.Logf("validating (fixes %d): %q", req.Fixes, req.Output)
+		// Grounded: the answer must come from a lookup, and the feedback
+		// must not give the answer away.
+		looked := false
+		for _, m := range req.Messages {
+			for _, p := range m.Parts {
+				looked = looked || (p.ToolResult != nil && p.ToolResult.Name == "get_order_status")
+			}
+		}
+		if !looked {
+			return harnesscore.Validation{Feedback: "you have not looked up the order; call the get_order_status tool, then answer from its result"}, nil
+		}
+		if !mentionsArrival(req.Output) {
+			return harnesscore.Validation{Feedback: "the answer must give the arrival date from the order status"}, nil
+		}
+		return harnesscore.Validation{OK: true}, nil
+	})
+	rec := &recorder{}
+	e, err := harnesscore.New(client, memstore.New(), harnesscore.WithEvents(rec), harnesscore.WithValidator(v))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	st, err := e.Run(ctx, harnesscore.RunSpec{
+		Model: model, MaxTurns: 16,
+		System:       "You are a support assistant. Use the get_order_status tool; never guess.",
+		Input:        "When will my order arrive?",
+		Tools:        src,
+		PlanPrompt:   harnesscore.DefaultPlanPrompt,
+		ReportPrompt: "Now reply to the customer in one or two friendly sentences, giving the arrival date.",
+		Budget:       harnesscore.Budget{Tokens: 50_000, WallTime: 3 * time.Minute, ToolCalls: 10},
+	})
+	var stages []harnesscore.Stage
+	for _, ev := range rec.of(harnesscore.EventStageStarted) {
+		stages = append(stages, ev.Stage)
+	}
+	t.Logf("status=%s turns=%d tool_calls=%d fixes=%d active=%dms stages=%v tokens=%d", st.Status, st.Turns, st.ToolCalls, st.Fixes, st.ActiveMS, stages, st.Usage.InputTokens+st.Usage.OutputTokens)
+	t.Logf("plan: %q", st.Plan)
+	t.Logf("output: %q", st.Output)
+	if err != nil {
+		t.Fatalf("run failed: %v", err)
+	}
+	if lookups.Load() == 0 || checks.Load() == 0 || !mentionsArrival(st.Output) || st.Stage != harnesscore.StageReport {
+		t.Errorf("lookups %d, checks %d, stage %s", lookups.Load(), checks.Load(), st.Stage)
+	}
+
+	// A budget smaller than one turn stops the run after its first call.
+	st, err = e.Run(ctx, harnesscore.RunSpec{
+		Model: model, Input: "When will my order arrive?", Tools: src,
+		Budget: harnesscore.Budget{Tokens: 50},
+	})
+	t.Logf("budget run: status=%s turns=%d err=%v", st.Status, st.Turns, err)
+	var re *harnesscore.RunError
+	if st.Status == harnesscore.StatusCompleted {
+		t.Skip("the model answered in one call, so the budget had nothing to stop")
+	}
+	if !errors.As(err, &re) || re.Kind != harnesscore.FailBudget || st.Turns != 1 {
+		t.Errorf("want a budget failure after one turn, got %v (turns %d)", err, st.Turns)
+	}
+}
+
+// mentionsArrival accepts "6 March", "March 6", "March 6th" and so on.
+func mentionsArrival(s string) bool {
+	s = strings.ToLower(s)
+	return strings.Contains(s, "march") && strings.Contains(s, "6")
 }

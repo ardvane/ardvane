@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
@@ -234,5 +235,59 @@ func TestApprovalAndInDoubtOutputMatchesSchemas(t *testing.T) {
 		if !seen[want] {
 			t.Errorf("no %s event was checked", want)
 		}
+	}
+}
+
+func TestAgentStagesAndBudgetOutputMatchesSchemas(t *testing.T) {
+	ctx := context.Background()
+	rec := &recorder{}
+	cpSchema := compileSchema(t, "checkpoint.v1.json")
+	evSchema := compileSchema(t, "event.v1.json")
+	ct := newCounterTools(t)
+	v := harnesscore.ValidatorFunc(func(_ context.Context, req harnesscore.ValidationRequest) (harnesscore.Validation, error) {
+		return harnesscore.Validation{OK: req.Fixes > 0, Feedback: "again"}, nil
+	})
+	same := func(id string) llmtest.Step { return llmtest.Reply(call(id, "get_order", `{}`)) }
+	client := llmtest.NewScripted(text("plan"), same("a"), same("b"), same("c"), text("raw"), text("report"), text("raw 2"),
+		withUsage(text("report 2"), "m", 500, 500))
+	store := memstore.New()
+	e := newEngine(t, client, store, harnesscore.WithEvents(rec), harnesscore.WithValidator(v))
+	_, err := e.Run(ctx, harnesscore.RunSpec{
+		RunID: "run-s", Model: "m", Input: "x", Tools: ct.src, PlanPrompt: "plan", ReportPrompt: "report",
+		Budget: harnesscore.Budget{Tokens: 900, WallTime: time.Hour, ToolCalls: 10},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(load(t, store, "run-s"))
+	if err := validate(t, cpSchema, b); err != nil {
+		t.Errorf("checkpoint: %v\n%s", err, b)
+	}
+	for _, s := range []string{`"stage":"report"`, `"plan":"plan"`, `"fixes":1`, `"tool_calls":3`, `"wall_time_ms":3600000`} {
+		if !bytes.Contains(b, []byte(s)) {
+			t.Errorf("checkpoint has no %s: %s", s, b)
+		}
+	}
+	seen := map[harnesscore.EventType]bool{}
+	for _, ev := range rec.all() {
+		seen[ev.Type] = true
+		b, _ := json.Marshal(ev)
+		if err := validate(t, evSchema, b); err != nil {
+			t.Errorf("event %s: %v\n%s", ev.Type, err, b)
+		}
+	}
+	for _, want := range []harnesscore.EventType{harnesscore.EventStageStarted, harnesscore.EventValidated, harnesscore.EventStuckWarning} {
+		if !seen[want] {
+			t.Errorf("no %s event was checked", want)
+		}
+	}
+
+	// A budget failure.
+	client = llmtest.NewScripted(withUsage(same("d"), "m", 1000, 0), text("never asked"))
+	_, err = newEngine(t, client, store).Run(ctx, harnesscore.RunSpec{RunID: "run-b", Model: "m", Input: "x", Tools: ct.src, Budget: harnesscore.Budget{Tokens: 10}})
+	failKind(t, err, harnesscore.FailBudget)
+	b, _ = json.Marshal(load(t, store, "run-b"))
+	if err := validate(t, cpSchema, b); err != nil {
+		t.Errorf("budget checkpoint: %v\n%s", err, b)
 	}
 }

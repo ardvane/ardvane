@@ -32,6 +32,13 @@
         "output": { "type": "string", "description": "The model's final answer, when completed." },
         "error": { "$ref": "#/$defs/run_error" },
         "approvals": { "type": "object", "description": "Approval decisions by tool call ID.", "additionalProperties": { "$ref": "#/$defs/decision" } },
+        "budget": { "$ref": "#/$defs/budget" },
+        "tool_calls": { "type": "integer", "minimum": 0, "description": "Tool calls the model made, rejected ones included." },
+        "active_ms": { "type": "integer", "minimum": 0, "description": "Time spent running, summed over Run and Resume calls (not time suspended, cancelled or crashed)." },
+        "stage": { "enum": ["plan", "act", "report"], "description": "The stage the run is in; absent means act." },
+        "plan": { "type": "string", "description": "The model's plan, if the run had a plan stage." },
+        "report_prompt": { "type": "string", "description": "The report-stage instruction, if the run has one." },
+        "fixes": { "type": "integer", "minimum": 0, "description": "Answers the validator sent back." },
         "created_at": { "type": "string", "format": "date-time" },
         "updated_at": { "type": "string", "format": "date-time" }
       }
@@ -40,9 +47,19 @@
       "type": "object",
       "required": ["kind", "message"],
       "properties": {
-        "kind": { "type": "string", "minLength": 1, "description": "max_turns, truncated, refusal, unexpected_stop, model_error, invalid_response, tools, journal_mismatch, store, no_approver or approval; more may be added." },
+        "kind": { "type": "string", "minLength": 1, "description": "max_turns, truncated, refusal, unexpected_stop, model_error, invalid_response, tools, journal_mismatch, store, no_approver, approval, budget, stuck or validation; more may be added." },
         "model_error_kind": { "type": "string", "description": "For model_error: auth, quota, rate_limit, overloaded, invalid_request, context_length, model_not_found, timeout, server or network." },
         "message": { "type": "string" }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "description": "Spending limits, summed over the run. An absent or zero limit means none.",
+      "properties": {
+        "tokens": { "type": "integer", "minimum": 0, "description": "All tokens of all model calls: input, output and cache." },
+        "cost_usd": { "type": "number", "minimum": 0 },
+        "wall_time_ms": { "type": "integer", "minimum": 0, "description": "Time spent running." },
+        "tool_calls": { "type": "integer", "minimum": 0 }
       }
     },
     "decision": {
