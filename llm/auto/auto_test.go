@@ -1,0 +1,219 @@
+package auto_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/harnesscore/harnesscore/llm/auto"
+)
+
+// fakeProvider is an OpenAI-compatible server (also Ollama's /api/tags).
+type fakeProvider struct {
+	models  []string
+	broken  map[string]bool // models whose chat calls fail
+	mu      sync.Mutex
+	probed  []string
+	listed  int
+	authKey string
+}
+
+func (f *fakeProvider) serve(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.authKey = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		switch {
+		case r.URL.Path == "/api/tags":
+			_, _ = io.WriteString(w, `{"models":[]}`)
+		case strings.HasSuffix(r.URL.Path, "/models"):
+			f.listed++
+			var data []map[string]string
+			for _, m := range f.models {
+				data = append(data, map[string]string{"id": m})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+		case strings.HasSuffix(r.URL.Path, "/chat/completions"):
+			var req struct {
+				Model string `json:"model"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			f.probed = append(f.probed, req.Model)
+			if f.broken[req.Model] {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"error":{"message":"model not available"}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"model":"`+req.Model+`","choices":[{"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func env(vars map[string]string) auto.Option {
+	return auto.WithGetenv(func(k string) string { return vars[k] })
+}
+
+// noOllama points Ollama detection at a closed port.
+func noOllama(t *testing.T) auto.Option {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	url := srv.URL
+	srv.Close()
+	return auto.WithBaseURL("ollama", url)
+}
+
+func TestNoProvider(t *testing.T) {
+	_, err := auto.FromEnv(context.Background(), env(nil), noOllama(t))
+	if !errors.Is(err, auto.ErrNoProvider) {
+		t.Fatalf("err = %v, want ErrNoProvider", err)
+	}
+	for _, v := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "Ollama"} {
+		if !strings.Contains(err.Error(), v) {
+			t.Errorf("error doesn't mention %s: %v", v, err)
+		}
+	}
+}
+
+func TestPicksTheFirstProviderAndAPreferredModel(t *testing.T) {
+	f := &fakeProvider{models: []string{"text-embedding-3-small", "gpt-image-1", "gpt-4o", "gpt-5-mini", "tts-1"}}
+	srv := f.serve(t)
+	c, err := auto.FromEnv(context.Background(),
+		env(map[string]string{"OPENAI_API_KEY": "test-key-not-real", "DEEPSEEK_API_KEY": "other-test-key"}),
+		auto.WithBaseURL("openai", srv.URL+"/v1"), auto.WithBaseURL("deepseek", "http://127.0.0.1:1"), noOllama(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Provider != "openai" || c.Model != "gpt-5-mini" || c.Client == nil {
+		t.Errorf("choice %s/%s", c.Provider, c.Model)
+	}
+	if f.authKey != "test-key-not-real" || !slices.Equal(f.probed, []string{"gpt-5-mini"}) {
+		t.Errorf("key %q, probed %v", f.authKey, f.probed)
+	}
+}
+
+func TestOpenAIBaseURLFromEnv(t *testing.T) {
+	f := &fakeProvider{models: []string{"gpt-4o"}}
+	srv := f.serve(t)
+	c, err := auto.FromEnv(context.Background(),
+		env(map[string]string{"OPENAI_API_KEY": "test-key-not-real", "OPENAI_BASE_URL": srv.URL + "/v1"}), noOllama(t))
+	if err != nil || c.Model != "gpt-4o" {
+		t.Fatalf("%v, %+v", err, c)
+	}
+}
+
+func TestABrokenModelFallsBackToTheNext(t *testing.T) {
+	f := &fakeProvider{models: []string{"gpt-4o", "gpt-5-mini"}, broken: map[string]bool{"gpt-5-mini": true}}
+	srv := f.serve(t)
+	c, err := auto.FromEnv(context.Background(), env(map[string]string{"OPENAI_API_KEY": "k"}),
+		auto.WithBaseURL("openai", srv.URL+"/v1"), noOllama(t))
+	if err != nil || c.Model != "gpt-4o" || !slices.Equal(f.probed, []string{"gpt-5-mini", "gpt-4o"}) {
+		t.Fatalf("%v, model %s, probed %v", err, c.Model, f.probed)
+	}
+}
+
+func TestNonChatModelsAreNeverPicked(t *testing.T) {
+	// No preference matches, so the first listed model would be tried, but
+	// the embedding and audio models are filtered out first.
+	f := &fakeProvider{models: []string{"text-embedding-3-small", "whisper-1", "tts-1-hd", "my-chat-model"}}
+	srv := f.serve(t)
+	c, err := auto.FromEnv(context.Background(), env(map[string]string{"DASHSCOPE_API_KEY": "k"}),
+		auto.WithBaseURL("qwen", srv.URL+"/v1"), noOllama(t))
+	if err != nil || c.Model != "my-chat-model" || !slices.Equal(f.probed, []string{"my-chat-model"}) {
+		t.Fatalf("%v, model %s, probed %v", err, c.Model, f.probed)
+	}
+}
+
+func TestGivesUpAfterThreeProbes(t *testing.T) {
+	f := &fakeProvider{models: []string{"a", "b", "c", "d"}, broken: map[string]bool{"a": true, "b": true, "c": true, "d": true}}
+	srv := f.serve(t)
+	_, err := auto.FromEnv(context.Background(), env(map[string]string{"DEEPSEEK_API_KEY": "k"}),
+		auto.WithBaseURL("deepseek", srv.URL+"/v1"), noOllama(t))
+	if err == nil || len(f.probed) != 3 || !strings.Contains(err.Error(), "HARNESSCORE_MODEL") {
+		t.Fatalf("err %v, probed %v", err, f.probed)
+	}
+}
+
+func TestOllamaNeverPicksCloudModels(t *testing.T) {
+	f := &fakeProvider{models: []string{"gpt-oss:120b-cloud", "qwen3-coder:480b-cloud", "deepseek-v3.1:671b-cloud", "llama3.2:latest"}}
+	srv := f.serve(t)
+	c, err := auto.FromEnv(context.Background(), env(nil), auto.WithBaseURL("ollama", srv.URL))
+	if err != nil || c.Provider != "ollama" || c.Model != "llama3.2:latest" {
+		t.Fatalf("%v, %+v", err, c)
+	}
+	for _, m := range f.probed {
+		if strings.Contains(m, "cloud") {
+			t.Errorf("probed a cloud model: %s", m)
+		}
+	}
+
+	// Only cloud models: refuse, with a hint.
+	f2 := &fakeProvider{models: []string{"gpt-oss:20b-cloud", "kimi-k2:1t-cloud"}}
+	srv2 := f2.serve(t)
+	_, err = auto.FromEnv(context.Background(), env(nil), auto.WithBaseURL("ollama", srv2.URL))
+	if err == nil || !strings.Contains(err.Error(), "ollama pull") || len(f2.probed) != 0 {
+		t.Fatalf("err %v, probed %v", err, f2.probed)
+	}
+}
+
+func TestExplicitModelIsProbedNotListed(t *testing.T) {
+	f := &fakeProvider{models: []string{"gpt-4o"}}
+	srv := f.serve(t)
+	opts := []auto.Option{env(map[string]string{"OPENAI_API_KEY": "k", "HARNESSCORE_MODEL": "my-model"}), auto.WithBaseURL("openai", srv.URL+"/v1"), noOllama(t)}
+	c, err := auto.FromEnv(context.Background(), opts...)
+	if err != nil || c.Model != "my-model" || f.listed != 0 || !slices.Equal(f.probed, []string{"my-model"}) {
+		t.Fatalf("%v, %+v, listed %d, probed %v", err, c, f.listed, f.probed)
+	}
+	f.broken = map[string]bool{"bad-model": true}
+	_, err = auto.FromEnv(context.Background(), append(opts, auto.WithModel("bad-model"))...)
+	if err == nil || !strings.Contains(err.Error(), "bad-model") {
+		t.Errorf("a model that doesn't answer was accepted: %v", err)
+	}
+}
+
+func TestExplicitProvider(t *testing.T) {
+	f := &fakeProvider{models: []string{"deepseek-chat"}}
+	srv := f.serve(t)
+	vars := map[string]string{"OPENAI_API_KEY": "k1", "DEEPSEEK_API_KEY": "k2", "HARNESSCORE_PROVIDER": "deepseek"}
+	c, err := auto.FromEnv(context.Background(), env(vars), auto.WithBaseURL("deepseek", srv.URL+"/v1"), noOllama(t))
+	if err != nil || c.Provider != "deepseek" || f.authKey != "k2" {
+		t.Fatalf("%v, %+v", err, c)
+	}
+	if _, err := auto.FromEnv(context.Background(), env(nil), auto.WithProvider("nope")); err == nil || !strings.Contains(err.Error(), "anthropic") {
+		t.Errorf("unknown provider: %v", err)
+	}
+	if _, err := auto.FromEnv(context.Background(), env(nil), auto.WithProvider("gemini")); err == nil || !strings.Contains(err.Error(), "GEMINI_API_KEY") {
+		t.Errorf("provider without a key: %v", err)
+	}
+	if _, err := auto.FromEnv(context.Background(), env(nil), auto.WithProvider("ollama"), noOllama(t)); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("ollama not running: %v", err)
+	}
+}
+
+func TestOllamaHost(t *testing.T) {
+	f := &fakeProvider{models: []string{"llama3.2:latest"}}
+	srv := f.serve(t)
+	host := strings.TrimPrefix(srv.URL, "http://")
+	for _, v := range []string{host, srv.URL, srv.URL + "/"} {
+		c, err := auto.FromEnv(context.Background(), env(map[string]string{"OLLAMA_HOST": v}))
+		if err != nil || c.Provider != "ollama" {
+			t.Errorf("OLLAMA_HOST=%q: %v", v, err)
+		}
+	}
+}
+
+func TestNames(t *testing.T) {
+	if got := strings.Join(auto.Names(), ","); got != "anthropic,openai,gemini,deepseek,qwen,ollama" {
+		t.Errorf("Names() = %s", got)
+	}
+}
