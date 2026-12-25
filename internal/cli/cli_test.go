@@ -34,6 +34,9 @@ type fakeModel struct {
 	alwaysCall bool
 	// tool and args, if set, replace the read_file call.
 	tool, args string
+	// rateLimited chat requests (probes aside) answer 429 with retryAfter.
+	rateLimited int
+	retryAfter  string
 }
 
 type chatReq struct {
@@ -72,7 +75,18 @@ func (f *fakeModel) serve(t *testing.T) *httptest.Server {
 		f.requests = append(f.requests, req)
 		n := len(f.requests)
 		stall, failChat, alwaysCall, tool, args := f.stall, f.failChat, f.alwaysCall, f.tool, f.args
+		limited := f.rateLimited > 0
+		if limited {
+			f.rateLimited--
+		}
+		retryAfter := f.retryAfter
 		f.mu.Unlock()
+		if limited {
+			w.Header().Set("Retry-After", retryAfter)
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":{"message":"injected rate limit"}}`)
+			return
+		}
 		switch {
 		case stall && n == 1:
 			<-r.Context().Done()
@@ -433,6 +447,44 @@ func TestWritesNeedApprovalAtTheTerminal(t *testing.T) {
 	code, out, errOut = h2.run(context.Background(), "run", "save a note")
 	if code != exitOK || runs2 != 1 || !strings.Contains(out, "saved") || !strings.Contains(errOut, "Allow it? [y/N]") {
 		t.Fatalf("exit %d, runs %d\n%s%s", code, runs2, out, errOut)
+	}
+}
+
+func TestRateLimitsAreWaitedOutVisibly(t *testing.T) {
+	h := newHarness(t)
+	h.model.rateLimited, h.model.retryAfter = 1, "1"
+	code, out, errOut := h.run(context.Background(), "run", "task")
+	if code != exitOK || !strings.Contains(out, "Pizza Tracker") {
+		t.Fatalf("exit %d\n%s%s", code, out, errOut)
+	}
+	if !strings.Contains(errOut, "the provider said rate_limit; retrying in") {
+		t.Errorf("the wait wasn't shown:\n%s", errOut)
+	}
+}
+
+func TestAnUnavailableProviderLeavesTheSessionResumable(t *testing.T) {
+	h := newHarness(t)
+	// A wait longer than the CLI's 90 seconds: not retried, not failed.
+	h.model.rateLimited, h.model.retryAfter = 1, "600"
+	code, out, errOut := h.run(context.Background(), "run", "task")
+	if code != exitLater || out != "" || !strings.Contains(errOut, "isn't available right now (rate_limit)") ||
+		!strings.Contains(errOut, "try again later with: harnesscore run --resume") || !strings.Contains(errOut, "injected rate limit") {
+		t.Fatalf("exit %d\n%s%s", code, out, errOut)
+	}
+	id := sessionDirs(t, h.dir)[0]
+	// Later, the provider is back.
+	code, out, errOut = h.run(context.Background(), "run", "--resume", id)
+	if code != exitOK || !strings.Contains(out, "Pizza Tracker") {
+		t.Fatalf("resume: exit %d\n%s%s", code, out, errOut)
+	}
+}
+
+func TestRetryPolicyWaitsOutFreeTierLimits(t *testing.T) {
+	// Free tiers ask for waits of up to a minute (Gemini asked for 37s and
+	// 58s in live testing); the engine's default gives up after 30s.
+	p := retryPolicy()
+	if p.MaxDelay < 60*time.Second || p.MaxAttempts < 3 || p.Budget < p.MaxAttempts {
+		t.Errorf("retry policy %+v", p)
 	}
 }
 

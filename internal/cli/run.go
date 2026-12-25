@@ -21,6 +21,13 @@ import (
 	"github.com/harnesscore/harnesscore/tools/fstools"
 )
 
+// retryPolicy waits longer than the engine's default: free tiers ask for
+// waits of up to a minute when a per-minute limit runs out, and a person at
+// a terminal would rather wait than start over.
+func retryPolicy() harnesscore.RetryPolicy {
+	return harnesscore.RetryPolicy{MaxAttempts: 4, Budget: 20, BaseDelay: 2 * time.Second, MaxDelay: 90 * time.Second}
+}
+
 // Safe defaults for a run (principle 14): every one can be raised with a
 // flag, none can be turned off.
 const (
@@ -189,7 +196,8 @@ func (r *runner) run(ctx context.Context) int {
 
 	engine, err := harnesscore.New(choice.Client, r.store,
 		harnesscore.WithEvents(harnesscore.MultiSink(harnesscore.NewJSONLSink(events), newPrinter(r.env.Stderr))),
-		harnesscore.WithLogger(slog.New(slog.NewTextHandler(logFile, nil))),
+		harnesscore.WithLogger(slog.New(&noticeHandler{Handler: slog.NewTextHandler(logFile, nil), out: r.env.Stderr})),
+		harnesscore.WithRetry(retryPolicy()),
 		harnesscore.WithApprover(newTerminalApprover(r.env.Stdin, r.env.Stderr, r.env.Interactive)),
 		// Writes need approval too, not only destructive calls.
 		harnesscore.WithApprovalFor(tools.RiskWrite, tools.RiskDestructive),
@@ -275,6 +283,15 @@ func (r *runner) report(id string, st harnesscore.State, err error) int {
 		fmt.Fprintf(r.env.Stderr, "harnesscore: done in %d turns, %d tool calls, %d tokens. Follow up with: harnesscore run --continue \"...\"\n",
 			st.Turns, st.ToolCalls, st.Usage.InputTokens+st.Usage.OutputTokens+st.Usage.CacheReadTokens+st.Usage.CacheWriteTokens)
 		return exitOK
+	case errors.Is(err, harnesscore.ErrProviderUnavailable):
+		detail := err.Error()
+		var le *llm.Error
+		if errors.As(err, &le) {
+			detail = le.Error()
+		}
+		fmt.Fprintf(r.env.Stderr, "harnesscore: the provider isn't available right now (%s). The session is saved; try again later with: harnesscore run --resume %s\n  %s\n",
+			llm.KindOf(err), id, detail)
+		return exitLater
 	case errors.Is(err, harnesscore.ErrSuspended):
 		fmt.Fprintf(r.env.Stderr, "harnesscore: session %s is waiting for an approval. Run it in an interactive terminal: harnesscore run --resume %s\n", id, id)
 		return exitSuspended
@@ -290,6 +307,42 @@ func (r *runner) report(id string, st harnesscore.State, err error) int {
 		fmt.Fprintf(r.env.Stderr, "harnesscore: the run stopped: %v\nTry again with: harnesscore run --resume %s\n", err, id)
 		return exitFailed
 	}
+}
+
+// noticeHandler writes the engine's log to the session's log file and also
+// tells the person at the terminal when a model call is waiting to be
+// retried, so a minute's wait for a rate limit isn't a silent hang.
+type noticeHandler struct {
+	slog.Handler
+	out io.Writer
+}
+
+func (h *noticeHandler) Handle(ctx context.Context, rec slog.Record) error {
+	if rec.Message == "harnesscore: retrying model call" {
+		var wait time.Duration
+		var kind string
+		rec.Attrs(func(a slog.Attr) bool {
+			switch a.Key {
+			case "wait":
+				wait, _ = a.Value.Any().(time.Duration)
+			case "error":
+				if err, ok := a.Value.Any().(error); ok {
+					kind = string(llm.KindOf(err))
+				}
+			}
+			return true
+		})
+		fmt.Fprintf(h.out, "  (the provider said %s; retrying in %s)\n", kind, wait.Round(time.Second))
+	}
+	return h.Handler.Handle(ctx, rec)
+}
+
+func (h *noticeHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &noticeHandler{Handler: h.Handler.WithAttrs(attrs), out: h.out}
+}
+
+func (h *noticeHandler) WithGroup(name string) slog.Handler {
+	return &noticeHandler{Handler: h.Handler.WithGroup(name), out: h.out}
 }
 
 // printer shows the run's progress on the terminal. Events carry no
