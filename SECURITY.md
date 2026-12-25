@@ -4,7 +4,7 @@ ardvane runs model-directed actions, so security reports are taken seriously.
 
 ## Reporting a vulnerability
 
-**Please do not open a public issue.** Once the repository is public, use GitHub's private vulnerability reporting ("Report a vulnerability" on the Security tab). Until then, contact the maintainers directly.
+**Please do not open a public issue.** Use GitHub's private vulnerability reporting: "Report a vulnerability" on the repository's Security tab.
 
 Please include the affected version or commit, a description, and steps to reproduce. We will acknowledge reports as quickly as we can and coordinate a fix and disclosure with you.
 
@@ -20,4 +20,8 @@ Examples of issues we especially want to hear about:
 
 ## Supported versions
 
-None yet: ardvane is pre-alpha. Supported versions will be listed here from v0.1.0.
+Only the latest release gets security fixes while Ardvane is below 1.0.
+
+| Version | Supported |
+|---|---|
+| 0.1.x | yes |

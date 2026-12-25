@@ -4,6 +4,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-25
+
+The first public release.
+
 ### Changed
 - The project is renamed from harnesscore to **Ardvane** (ADR-0009): module `github.com/ardvane/ardvane`, command `ardvane`, project folder `.ardvane/`, environment variables `ARDVANE_*`. Nothing was released under the old name.
 - A model call that still fails after its retries with a temporary error (rate limit, overload, timeout, server or network error) no longer fails the run: the run is saved and `Run`/`Resume` return `ErrProviderUnavailable`, so it can be resumed when the provider is back (ADR-0008). Errors waiting won't fix (bad key, no credit, unknown model) still fail it. Found by live testing on Gemini's free tier, where a 58-second rate-limit wait cost a whole session.

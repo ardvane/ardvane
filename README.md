@@ -2,7 +2,7 @@
 
 **A provider-agnostic agent harness in Go.** The model decides the next step. ardvane owns everything else: the loop, the context, the tools, the limits, the sandbox and the approval gates.
 
-> **Status: pre-alpha, private.** Nothing here is usable yet. The API will change freely until v0.1.0, when the repository goes public.
+> **Status: v0.1, early.** The engine, tools, file store and an experimental CLI work and are tested, live on a real model too. APIs may still change before 1.0; see the [CHANGELOG](CHANGELOG.md).
 
 ## What it is for
 
