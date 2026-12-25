@@ -34,6 +34,8 @@ Live evals cost time and money and vary from run to run, so they aren't suitable
 
 If a change to the harness alters what the model is asked (a different prompt, tool or order), the replay *diverges*, and the test says so. That's a deliberate signal: either the change was unintended, or it's time to re-record and re-measure.
 
+In ardvane this is `eval.ReplayClient`. The recording is just a file store journal (`journal.jsonl`), with no separate format. What it pins down is the *request*: model, system prompt, every message including tool output, and the tool list. It doesn't pin down journal timestamps or the run ID, so tools should report relative facts ("delivered 5 days ago") rather than today's date if their recordings are to stay valid. A replay that passes proves the harness still drives the conversation the same way. It doesn't prove a new model would answer the same, which is what live evals are for.
+
 ## How this shapes M1
 
 - **Scenarios:** a task, mock tools with canned answers (no real accounts), and expectations covering effects and trajectory (must call, never call, called with these arguments, at most N turns and tool calls), plus the answer text.

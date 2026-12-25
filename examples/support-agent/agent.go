@@ -57,8 +57,10 @@ func (s *shop) replyPolicy(ticket string) ardvane.Validator {
 	})
 }
 
-// handleTicket runs the support agent on one customer message.
-func handleTicket(ctx context.Context, client llm.Client, model, ticket string, s *shop, approver ardvane.Approver, events ardvane.EventSink, extra ...ardvane.Option) (ardvane.State, error) {
+// handleTicket runs the support agent on one customer message. store keeps
+// the run (nil: in memory); a file store's journal is a replayable
+// recording.
+func handleTicket(ctx context.Context, client llm.Client, model, ticket string, s *shop, approver ardvane.Approver, events ardvane.EventSink, store ardvane.Store, extra ...ardvane.Option) (ardvane.State, error) {
 	src, err := s.tools()
 	if err != nil {
 		return ardvane.State{}, err
@@ -74,7 +76,10 @@ func handleTicket(ctx context.Context, client llm.Client, model, ticket string, 
 	if events != nil {
 		opts = append(opts, ardvane.WithEvents(events))
 	}
-	engine, err := ardvane.New(client, memstore.New(), opts...)
+	if store == nil {
+		store = memstore.New()
+	}
+	engine, err := ardvane.New(client, store, opts...)
 	if err != nil {
 		return ardvane.State{}, err
 	}
