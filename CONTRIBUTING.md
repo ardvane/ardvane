@@ -9,6 +9,25 @@ Thank you for helping with Ardvane. Bug reports, ideas and pull requests are wel
 - **Sign the CLA once.** Ardvane uses a [Contributor License Agreement](CLA.md). Authors keep the copyright to their contributions (see [AUTHORS](AUTHORS)), and the CLA lets the project keep its licensing options open. When you open your first pull request, a bot asks you to sign by posting one comment.
 - **Add yourself to [AUTHORS](AUTHORS)** in your first pull request if you like.
 
+## Branches and pull requests
+
+`main` is protected: every change reaches it through a pull request whose checks pass, and is squash-merged, so each pull request becomes one commit on `main`.
+
+1. **Branch from `main`**, named after the kind of change:
+
+   | Prefix | For |
+   |---|---|
+   | `feature/` | new functionality |
+   | `bugfix/` or `fix/` | bug fixes |
+   | `docs/` | documentation only |
+   | `chore/` | tooling, CI, dependencies, refactors without behaviour change |
+   | `release/` | release preparation |
+
+   After the slash use lowercase letters, digits, `.`, `_` or `-`, for example `feature/mcp-config` or `bugfix/journal-torn-line`. The `branch-name` check enforces this.
+2. **Run `make check`** before pushing.
+3. **Open a pull request** and fill in the template. Its **title becomes the commit message** on `main`: one line, imperative ("Add MCP servers from config").
+4. **Checks that must pass:** tests on the oldest and latest supported Go, lint/vulnerabilities/secrets, and the branch name. First-time contributors also sign the [CLA](CLA.md). Keep the branch up to date with `main`, and resolve every review conversation.
+
 ## Working rules
 
 - **Run `make check` before every push.** It mirrors CI: gofmt, vet, staticcheck, race tests and govulncheck.
