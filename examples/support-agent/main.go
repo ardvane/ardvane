@@ -55,7 +55,7 @@ func run(ctx context.Context, ticket, approve string, in io.Reader, out, errOut 
 	fmt.Fprintf(errOut, "support agent on %s / %s\nticket: %s\n", choice.Provider, choice.Model, ticket)
 
 	s := newShop(time.Now())
-	st, err := handleTicket(ctx, choice.Client, choice.Model, ticket, s, approver, progress(errOut))
+	st, err := handleTicket(ctx, choice.Client, choice.Model, ticket, s, approver, progress(errOut), nil)
 	if err != nil {
 		fmt.Fprintf(errOut, "the agent stopped: %v\n", err)
 		return 1

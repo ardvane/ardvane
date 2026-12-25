@@ -89,6 +89,12 @@ type Store interface {
 	Journal
 }
 
+// RequestFingerprint returns the fingerprint the journal records for a
+// model request: a hash of everything sent (model, system prompt, messages,
+// tools, token limit). A replay that computes the same fingerprint is
+// asking exactly what the recorded run asked (see eval.ReplayClient).
+func RequestFingerprint(req llm.Request) (string, error) { return llmFingerprint(req) }
+
 func llmFingerprint(req llm.Request) (string, error) {
 	b, err := json.Marshal(req)
 	if err != nil {
