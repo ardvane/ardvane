@@ -150,7 +150,7 @@ func scriptedTicket(t *testing.T, approve string) (*shop, ardvane.State, *llmtes
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := handleTicket(context.Background(), client, "m", defaultTicket, s, approver, nil)
+	st, err := handleTicket(context.Background(), client, "m", defaultTicket, s, approver, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestEmailsNeedApproval(t *testing.T) {
 	)
 	s := newShop(now)
 	approver, _ := newApprover("no", nil, io.Discard)
-	if _, err := handleTicket(context.Background(), client, "m", defaultTicket, s, approver, nil); err != nil {
+	if _, err := handleTicket(context.Background(), client, "m", defaultTicket, s, approver, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.emails) != 0 {

@@ -63,7 +63,7 @@ func TestLiveSupportTickets(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
 			opts := append(livetest.Options(), ardvane.WithRetry(ardvane.RetryPolicy{MaxAttempts: 4, Budget: 20, BaseDelay: 2 * time.Second, MaxDelay: 90 * time.Second}))
-			st, err := handleTicket(ctx, client, model, tc.ticket, s, approver, rec, opts...)
+			st, err := handleTicket(ctx, client, model, tc.ticket, s, approver, rec, nil, opts...)
 			t.Logf("tools: %s", strings.Join(rec.tools, ", "))
 			t.Logf("turns %d, tool calls %d, fixes %d, tokens %d", st.Turns, st.ToolCalls, st.Fixes, st.Usage.InputTokens+st.Usage.OutputTokens)
 			t.Logf("reply:\n%s", st.Output)
