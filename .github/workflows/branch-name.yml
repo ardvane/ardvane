@@ -1,0 +1,31 @@
+# Pull requests must come from a branch named after the kind of change:
+# feature/…, bugfix/…, fix/…, docs/…, chore/… or release/… (lowercase
+# letters, digits, ".", "_" and "-" after the slash). Dependabot's own
+# branches are allowed as they are. This check is required by the
+# protect-main ruleset, since branch-name rules need GitHub Enterprise.
+name: branch-name
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  branch-name:
+    name: branch-name
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: check the branch name
+        env:
+          # Through the environment, never pasted into the script: a branch
+          # name is chosen by whoever opens the pull request.
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          if [[ "$BRANCH" =~ ^(feature|bugfix|fix|docs|chore|release)/[a-z0-9][a-z0-9._-]*$ ]] || [[ "$BRANCH" == dependabot/* ]]; then
+            echo "branch name OK: $BRANCH"
+          else
+            echo "::error::branch '$BRANCH' doesn't follow the naming convention: use feature/…, bugfix/…, fix/…, docs/…, chore/… or release/… followed by lowercase letters, digits, '.', '_' or '-' (for example feature/mcp-config). See CONTRIBUTING.md."
+            exit 1
+          fi
