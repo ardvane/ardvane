@@ -1,4 +1,4 @@
-package harnesscore
+package ardvane
 
 import (
 	"context"
@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/tools"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/tools"
 )
 
 // Verdict is an approval decision.
@@ -75,12 +75,12 @@ func WithApprovalFor(risks ...tools.Risk) Option {
 var (
 	// ErrSuspended is returned by Run and Resume when the run stopped to
 	// wait for approval decisions.
-	ErrSuspended = errors.New("harnesscore: run suspended, waiting for approval")
+	ErrSuspended = errors.New("ardvane: run suspended, waiting for approval")
 	// ErrNotSuspended means Decide was called for a run that isn't waiting
 	// for approval.
-	ErrNotSuspended = errors.New("harnesscore: run is not waiting for approval")
+	ErrNotSuspended = errors.New("ardvane: run is not waiting for approval")
 	// ErrAlreadyDecided means the call already has a different decision.
-	ErrAlreadyDecided = errors.New("harnesscore: call already decided")
+	ErrAlreadyDecided = errors.New("ardvane: call already decided")
 )
 
 // Decide records a decision for a suspended run's tool call, for approvers
@@ -89,11 +89,11 @@ var (
 // same decision twice is not an error.
 func (e *Engine) Decide(ctx context.Context, runID, callID string, d Decision) error {
 	if d.Verdict != VerdictApprove && d.Verdict != VerdictReject {
-		return fmt.Errorf("harnesscore: Decide needs verdict approve or reject, got %q", d.Verdict)
+		return fmt.Errorf("ardvane: Decide needs verdict approve or reject, got %q", d.Verdict)
 	}
 	cp, err := e.store.Load(ctx, runID)
 	if err != nil {
-		return fmt.Errorf("harnesscore: decide on %s: %w", runID, err)
+		return fmt.Errorf("ardvane: decide on %s: %w", runID, err)
 	}
 	st := cp.State
 	if st.Status != StatusSuspended {
@@ -106,7 +106,7 @@ func (e *Engine) Decide(ctx context.Context, runID, callID string, d Decision) e
 		}
 	}
 	if !found {
-		return fmt.Errorf("harnesscore: run %s has no pending tool call %q", runID, callID)
+		return fmt.Errorf("ardvane: run %s has no pending tool call %q", runID, callID)
 	}
 	if old, ok := st.Approvals[callID]; ok {
 		if old.Verdict == d.Verdict {
@@ -123,7 +123,7 @@ func (e *Engine) Decide(ctx context.Context, runID, callID string, d Decision) e
 	st.Approvals[callID] = d
 	st.UpdatedAt = time.Now().UTC()
 	if err := e.store.Save(ctx, Checkpoint{SchemaVersion: CheckpointSchemaVersion, Version: cp.Version + 1, State: st}); err != nil {
-		return fmt.Errorf("harnesscore: saving decision for %s: %w", runID, err)
+		return fmt.Errorf("ardvane: saving decision for %s: %w", runID, err)
 	}
 	e.sink.Publish(Event{
 		SchemaVersion: EventSchemaVersion, Type: EventApprovalDecided, RunID: runID, Tenant: st.Tenant,

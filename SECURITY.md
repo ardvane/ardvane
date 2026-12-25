@@ -1,6 +1,6 @@
 # Security policy
 
-harnesscore runs model-directed actions, so security reports are taken seriously.
+ardvane runs model-directed actions, so security reports are taken seriously.
 
 ## Reporting a vulnerability
 
@@ -20,4 +20,4 @@ Examples of issues we especially want to hear about:
 
 ## Supported versions
 
-None yet: harnesscore is pre-alpha. Supported versions will be listed here from v0.1.0.
+None yet: ardvane is pre-alpha. Supported versions will be listed here from v0.1.0.

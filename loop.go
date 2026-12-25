@@ -1,4 +1,4 @@
-package harnesscore
+package ardvane
 
 import (
 	"context"
@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/tools"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/tools"
 )
 
 // run is one Run or Resume call in progress.
@@ -124,7 +124,7 @@ func (r *run) checkStuck(warn bool) *RunError {
 	case warn && p.Warn > 0 && n >= p.Warn:
 		r.st.Messages = append(r.st.Messages, llm.UserText(stuckWarning(n)))
 		r.emit(Event{Type: EventStuckWarning, Stuck: &StuckInfo{Repeats: n}})
-		r.e.logger.Warn("harnesscore: model is repeating itself", "run_id", r.st.RunID, "repeats", n)
+		r.e.logger.Warn("ardvane: model is repeating itself", "run_id", r.st.RunID, "repeats", n)
 	}
 	return nil
 }
@@ -148,7 +148,7 @@ func (r *run) stop(ctx context.Context, err error) (State, error) {
 	if errors.As(err, &re) {
 		return r.fail(ctx, re)
 	}
-	r.e.logger.ErrorContext(ctx, "harnesscore: run stopped", "run_id", r.st.RunID, "tenant", r.st.Tenant, "error", err)
+	r.e.logger.ErrorContext(ctx, "ardvane: run stopped", "run_id", r.st.RunID, "tenant", r.st.Tenant, "error", err)
 	return r.st, err
 }
 
@@ -286,7 +286,7 @@ func (r *run) chat(ctx context.Context, req llm.Request) (llm.Response, int, err
 			return llm.Response{}, attempt, err
 		}
 		r.st.RetriesUsed++
-		r.e.logger.WarnContext(ctx, "harnesscore: retrying model call", "run_id", r.st.RunID, "attempt", attempt, "wait", wait, "error", err)
+		r.e.logger.WarnContext(ctx, "ardvane: retrying model call", "run_id", r.st.RunID, "attempt", attempt, "wait", wait, "error", err)
 		if sleep(ctx, wait) != nil {
 			return llm.Response{}, attempt, err
 		}
@@ -486,10 +486,10 @@ func (r *run) complete(ctx context.Context, output string) (State, error) {
 // fail marks the run failed, stores and logs the error, and publishes it.
 func (r *run) fail(ctx context.Context, re *RunError) (State, error) {
 	r.st.Status, r.st.Error = StatusFailed, re
-	r.e.logger.ErrorContext(ctx, "harnesscore: run failed", "run_id", r.st.RunID, "tenant", r.st.Tenant,
+	r.e.logger.ErrorContext(ctx, "ardvane: run failed", "run_id", r.st.RunID, "tenant", r.st.Tenant,
 		"kind", re.Kind, "error", re.Message)
 	if err := r.save(ctx); err != nil {
-		r.e.logger.ErrorContext(ctx, "harnesscore: could not store run failure", "run_id", r.st.RunID, "error", err)
+		r.e.logger.ErrorContext(ctx, "ardvane: could not store run failure", "run_id", r.st.RunID, "error", err)
 	}
 	r.end(EventRunFailed)
 	return r.st, re
@@ -501,7 +501,7 @@ func (r *run) cancelled(ctx context.Context) (State, error) {
 	}
 	r.st.Status = StatusCancelled
 	if err := r.save(ctx); err != nil {
-		r.e.logger.ErrorContext(ctx, "harnesscore: could not store cancellation", "run_id", r.st.RunID, "error", err)
+		r.e.logger.ErrorContext(ctx, "ardvane: could not store cancellation", "run_id", r.st.RunID, "error", err)
 	}
 	r.end(EventRunCancelled)
 	return r.st, context.Cause(ctx)
@@ -526,7 +526,7 @@ func (r *run) save(ctx context.Context) error {
 	r.st.ActiveMS = r.activeTime().Milliseconds()
 	cp := Checkpoint{SchemaVersion: CheckpointSchemaVersion, Version: r.version + 1, State: r.st}
 	if err := r.e.store.Save(sctx, cp); err != nil {
-		return fmt.Errorf("harnesscore: saving checkpoint %d of run %s: %w", cp.Version, r.st.RunID, err)
+		return fmt.Errorf("ardvane: saving checkpoint %d of run %s: %w", cp.Version, r.st.RunID, err)
 	}
 	r.version++
 	return nil
@@ -538,7 +538,7 @@ func (r *run) put(ctx context.Context, e Entry) error {
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
 	defer cancel()
 	if err := r.e.store.Put(sctx, e); err != nil {
-		return fmt.Errorf("harnesscore: writing journal entry %d of run %s: %w", e.Seq, e.RunID, err)
+		return fmt.Errorf("ardvane: writing journal entry %d of run %s: %w", e.Seq, e.RunID, err)
 	}
 	return nil
 }

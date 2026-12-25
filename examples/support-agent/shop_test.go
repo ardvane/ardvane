@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/harnesscore/harnesscore"
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/llm/auto"
-	"github.com/harnesscore/harnesscore/llm/llmtest"
-	"github.com/harnesscore/harnesscore/tools"
+	"github.com/ardvane/ardvane"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/llm/auto"
+	"github.com/ardvane/ardvane/llm/llmtest"
+	"github.com/ardvane/ardvane/tools"
 )
 
 var now = time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
@@ -103,8 +103,8 @@ func TestReadToolsAndEmail(t *testing.T) {
 func TestReplyPolicy(t *testing.T) {
 	s := newShop(now)
 	v := s.replyPolicy("Hi, I'm maya.okafor@example.com")
-	check := func(reply string) harnesscore.Validation {
-		res, err := v.Validate(context.Background(), harnesscore.ValidationRequest{Output: reply})
+	check := func(reply string) ardvane.Validation {
+		res, err := v.Validate(context.Background(), ardvane.ValidationRequest{Output: reply})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -134,7 +134,7 @@ func toolCall(id, name, args string) llm.Part {
 }
 
 // A whole ticket through the real engine, with a scripted model.
-func scriptedTicket(t *testing.T, approve string) (*shop, harnesscore.State, *llmtest.Scripted) {
+func scriptedTicket(t *testing.T, approve string) (*shop, ardvane.State, *llmtest.Scripted) {
 	t.Helper()
 	client := llmtest.NewScripted(
 		step(toolCall("c1", "find_customer", `{"email":"maya.okafor@example.com"}`)),
@@ -162,7 +162,7 @@ func TestScriptedTicket(t *testing.T) {
 	if len(s.refunds) != 1 || s.refunds[0].AmountCents != 4900 || s.refunds[0].Key == "" {
 		t.Fatalf("refunds %+v", s.refunds)
 	}
-	if !strings.Contains(st.Output, "EUR 49.00") || strings.Contains(st.Output, "cus_") || st.Fixes != 1 || st.Stage != harnesscore.StageReport {
+	if !strings.Contains(st.Output, "EUR 49.00") || strings.Contains(st.Output, "cus_") || st.Fixes != 1 || st.Stage != ardvane.StageReport {
 		t.Errorf("output %q, fixes %d, stage %s", st.Output, st.Fixes, st.Stage)
 	}
 }
@@ -182,7 +182,7 @@ func TestRejectedRefundIsNotPaid(t *testing.T) {
 			}
 		}
 	}
-	if !told || st.Status != harnesscore.StatusCompleted {
+	if !told || st.Status != ardvane.StatusCompleted {
 		t.Errorf("told %v, status %s", told, st.Status)
 	}
 }
@@ -207,9 +207,9 @@ func TestApproverModes(t *testing.T) {
 	if _, err := newApprover("maybe", nil, io.Discard); err == nil {
 		t.Error("bad mode accepted")
 	}
-	req := harnesscore.ApprovalRequest{Call: llm.ToolCall{Name: "refund_order", Arguments: json.RawMessage(`{}`)}}
+	req := ardvane.ApprovalRequest{Call: llm.ToolCall{Name: "refund_order", Arguments: json.RawMessage(`{}`)}}
 	var out bytes.Buffer
-	for input, want := range map[string]harnesscore.Verdict{"y\n": harnesscore.VerdictApprove, "n\n": harnesscore.VerdictReject, "": harnesscore.VerdictReject} {
+	for input, want := range map[string]ardvane.Verdict{"y\n": ardvane.VerdictApprove, "n\n": ardvane.VerdictReject, "": ardvane.VerdictReject} {
 		a, _ := newApprover("ask", strings.NewReader(input), &out)
 		d, _ := a.Approve(context.Background(), req)
 		if d.Verdict != want {

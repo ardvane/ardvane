@@ -16,7 +16,7 @@ type Price struct {
 // whatever needs it (an engine, a budget) as an option, never set globally,
 // so different tenants can use different prices in one process.
 //
-// harnesscore ships no prices: they change often and a stale table silently
+// ardvane ships no prices: they change often and a stale table silently
 // breaks budgets. Hosts supply their own.
 type PriceTable map[string]Price
 

@@ -11,7 +11,7 @@
 //   - Values that the model must not see, such as credentials, travel in
 //     tools.Request.Meta and reach the server as _meta, never as arguments.
 //   - Request.IdempotencyKey reaches the server in _meta as
-//     "harnesscore/idempotency-key".
+//     "ardvane/idempotency-key".
 //   - The client advertises no capabilities (no roots, sampling or
 //     elicitation), so a server can't ask it for anything.
 //
@@ -32,11 +32,11 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/harnesscore/harnesscore/tools"
+	"github.com/ardvane/ardvane/tools"
 )
 
 // IdempotencyKeyMeta is the _meta key that carries a call's idempotency key.
-const IdempotencyKeyMeta = "harnesscore/idempotency-key"
+const IdempotencyKeyMeta = "ardvane/idempotency-key"
 
 // Source is a connected MCP server. It is safe for concurrent use.
 type Source struct {
@@ -100,7 +100,7 @@ func WithClientInfo(name, version string) Option {
 
 // Connect starts an MCP session over transport.
 func Connect(ctx context.Context, transport sdk.Transport, opts ...Option) (*Source, error) {
-	cfg := config{risk: map[string]tools.Risk{}, name: "harnesscore", version: "dev"}
+	cfg := config{risk: map[string]tools.Risk{}, name: "ardvane", version: "dev"}
 	for _, o := range opts {
 		o(&cfg)
 	}

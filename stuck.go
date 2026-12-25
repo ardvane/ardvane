@@ -1,11 +1,11 @@
-package harnesscore
+package ardvane
 
 import (
 	"fmt"
 	"strconv"
 	"strings"
 
-	"github.com/harnesscore/harnesscore/llm"
+	"github.com/ardvane/ardvane/llm"
 )
 
 // StuckPolicy says when a run counts as stuck: the model makes the same

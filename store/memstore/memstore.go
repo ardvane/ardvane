@@ -10,10 +10,10 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/harnesscore/harnesscore"
+	"github.com/ardvane/ardvane"
 )
 
-// Store is an in-memory harnesscore.Store. It stores JSON copies, so values
+// Store is an in-memory ardvane.Store. It stores JSON copies, so values
 // read back never alias the caller's. It is safe for concurrent use.
 type Store struct {
 	mu          sync.Mutex
@@ -31,7 +31,7 @@ type journalKey struct {
 	seq   int
 }
 
-var _ harnesscore.Store = (*Store)(nil)
+var _ ardvane.Store = (*Store)(nil)
 
 // New returns an empty store.
 func New() *Store {
@@ -39,7 +39,7 @@ func New() *Store {
 }
 
 // Save stores cp if its Version is the stored version plus one.
-func (s *Store) Save(ctx context.Context, cp harnesscore.Checkpoint) error {
+func (s *Store) Save(ctx context.Context, cp ardvane.Checkpoint) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -53,51 +53,51 @@ func (s *Store) Save(ctx context.Context, cp harnesscore.Checkpoint) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if cur := s.checkpoints[cp.State.RunID].version; cp.Version != cur+1 {
-		return fmt.Errorf("%w: run %s is at version %d, got %d", harnesscore.ErrConflict, cp.State.RunID, cur, cp.Version)
+		return fmt.Errorf("%w: run %s is at version %d, got %d", ardvane.ErrConflict, cp.State.RunID, cur, cp.Version)
 	}
 	s.checkpoints[cp.State.RunID] = stored{version: cp.Version, data: data}
 	return nil
 }
 
 // Load returns the latest checkpoint of runID.
-func (s *Store) Load(ctx context.Context, runID string) (harnesscore.Checkpoint, error) {
+func (s *Store) Load(ctx context.Context, runID string) (ardvane.Checkpoint, error) {
 	if err := ctx.Err(); err != nil {
-		return harnesscore.Checkpoint{}, err
+		return ardvane.Checkpoint{}, err
 	}
 	s.mu.Lock()
 	c, ok := s.checkpoints[runID]
 	s.mu.Unlock()
 	if !ok {
-		return harnesscore.Checkpoint{}, fmt.Errorf("%w: %s", harnesscore.ErrNotFound, runID)
+		return ardvane.Checkpoint{}, fmt.Errorf("%w: %s", ardvane.ErrNotFound, runID)
 	}
-	var cp harnesscore.Checkpoint
+	var cp ardvane.Checkpoint
 	if err := json.Unmarshal(c.data, &cp); err != nil {
-		return harnesscore.Checkpoint{}, fmt.Errorf("memstore: decode checkpoint: %w", err)
+		return ardvane.Checkpoint{}, fmt.Errorf("memstore: decode checkpoint: %w", err)
 	}
 	return cp, nil
 }
 
 // Get returns the journal entry at seq, if there is one.
-func (s *Store) Get(ctx context.Context, runID string, seq int) (harnesscore.Entry, bool, error) {
+func (s *Store) Get(ctx context.Context, runID string, seq int) (ardvane.Entry, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return harnesscore.Entry{}, false, err
+		return ardvane.Entry{}, false, err
 	}
 	s.mu.Lock()
 	data, ok := s.journal[journalKey{runID, seq}]
 	s.mu.Unlock()
 	if !ok {
-		return harnesscore.Entry{}, false, nil
+		return ardvane.Entry{}, false, nil
 	}
-	var e harnesscore.Entry
+	var e ardvane.Entry
 	if err := json.Unmarshal(data, &e); err != nil {
-		return harnesscore.Entry{}, false, fmt.Errorf("memstore: decode journal entry: %w", err)
+		return ardvane.Entry{}, false, fmt.Errorf("memstore: decode journal entry: %w", err)
 	}
 	return e, true, nil
 }
 
 // Put stores e unless its position is taken (a pending entry may be
 // replaced once by its outcome).
-func (s *Store) Put(ctx context.Context, e harnesscore.Entry) error {
+func (s *Store) Put(ctx context.Context, e ardvane.Entry) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -112,13 +112,13 @@ func (s *Store) Put(ctx context.Context, e harnesscore.Entry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if old, ok := s.journal[k]; ok {
-		var prev harnesscore.Entry
+		var prev ardvane.Entry
 		if err := json.Unmarshal(old, &prev); err != nil {
 			return fmt.Errorf("memstore: decode journal entry: %w", err)
 		}
 		// Only a pending entry may be replaced, by the outcome of that call.
 		if !prev.Pending || e.Pending || prev.Kind != e.Kind || prev.Fingerprint != e.Fingerprint {
-			return fmt.Errorf("%w: run %s seq %d", harnesscore.ErrEntryExists, e.RunID, e.Seq)
+			return fmt.Errorf("%w: run %s seq %d", ardvane.ErrEntryExists, e.RunID, e.Seq)
 		}
 	}
 	s.journal[k] = data

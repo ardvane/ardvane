@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/harnesscore/harnesscore/tools"
+	"github.com/ardvane/ardvane/tools"
 )
 
 // The shop is invented: Lumen Supplies, with made-up customers and orders.

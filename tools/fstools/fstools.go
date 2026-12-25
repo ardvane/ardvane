@@ -6,7 +6,7 @@
 // directory, and a path or symbolic link that leads outside it is refused.
 // On top of that, some paths inside it are off limits:
 //
-//   - the harness's own .harnesscore folder (its sessions and settings) and
+//   - the harness's own .ardvane folder (its sessions and settings) and
 //     .git (whose config can hold credentials in remote URLs);
 //   - files that typically hold secrets: .env files, private keys and
 //     certificates, credential files, and folders such as .ssh and .aws.
@@ -31,7 +31,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/harnesscore/harnesscore/tools"
+	"github.com/ardvane/ardvane/tools"
 )
 
 const (
@@ -128,7 +128,7 @@ func denied(p string) string {
 	for _, part := range strings.Split(p, "/") {
 		lower := strings.ToLower(part)
 		switch lower {
-		case ".harnesscore":
+		case ".ardvane":
 			return "it holds the harness's own sessions and settings"
 		case ".git":
 			return "git internals can hold credentials"

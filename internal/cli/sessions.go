@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/harnesscore/harnesscore"
-	"github.com/harnesscore/harnesscore/store/filestore"
+	"github.com/ardvane/ardvane"
+	"github.com/ardvane/ardvane/store/filestore"
 )
 
 // meta is a session's session.json: what the CLI needs to list and resume
@@ -84,7 +84,7 @@ func readMeta(sessionDir string) (meta, error) {
 // session is one listed session.
 type session struct {
 	meta
-	State harnesscore.State
+	State ardvane.State
 }
 
 // listSessions returns the project's sessions, most recently updated first.

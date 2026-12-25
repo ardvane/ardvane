@@ -12,6 +12,7 @@ One file per decision: `NNNN-short-title.md`, numbered in order, never renumbere
 | [0006](0006-file-store-and-fault-hardening.md) | A file store for local runs, and hardening against faults | Accepted |
 | [0007](0007-experimental-cli-and-sessions.md) | An experimental CLI with sessions in the working directory | Accepted |
 | [0008](0008-temporary-provider-errors-leave-runs-resumable.md) | Temporary provider errors leave a run resumable | Accepted (amends 0003) |
+| [0009](0009-rename-to-ardvane.md) | Rename the project to Ardvane | Accepted |
 
 ## Template
 

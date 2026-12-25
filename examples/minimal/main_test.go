@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/harnesscore/harnesscore/llm/auto"
+	"github.com/ardvane/ardvane/llm/auto"
 )
 
 // TestStranger runs the example as a newcomer would, with nothing but an

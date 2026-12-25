@@ -1,4 +1,4 @@
-package harnesscore_test
+package ardvane_test
 
 import (
 	"bytes"
@@ -13,14 +13,14 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
-	"github.com/harnesscore/harnesscore"
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/llm/llmtest"
-	"github.com/harnesscore/harnesscore/schema"
-	"github.com/harnesscore/harnesscore/store/memstore"
+	"github.com/ardvane/ardvane"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/llm/llmtest"
+	"github.com/ardvane/ardvane/schema"
+	"github.com/ardvane/ardvane/store/memstore"
 )
 
-const schemaBase = "https://github.com/harnesscore/harnesscore/schema/"
+const schemaBase = "https://github.com/ardvane/ardvane/schema/"
 
 // compileSchema compiles one schema with every embedded schema available,
 // so cross-file references resolve offline.
@@ -87,9 +87,9 @@ func TestGoldenFixtures(t *testing.T) {
 		schema, dir string
 		newValue    func() any
 	}{
-		{"checkpoint.v1.json", "checkpoint", func() any { return new(harnesscore.Checkpoint) }},
-		{"journal_entry.v1.json", "journal_entry", func() any { return new(harnesscore.Entry) }},
-		{"event.v1.json", "event", func() any { return new(harnesscore.Event) }},
+		{"checkpoint.v1.json", "checkpoint", func() any { return new(ardvane.Checkpoint) }},
+		{"journal_entry.v1.json", "journal_entry", func() any { return new(ardvane.Entry) }},
+		{"event.v1.json", "event", func() any { return new(ardvane.Event) }},
 	}
 	for _, c := range cases {
 		sch := compileSchema(t, c.schema)
@@ -133,12 +133,12 @@ func TestEngineOutputMatchesSchemas(t *testing.T) {
 		withUsage(llmtest.Reply(llm.TextPart("Checking."), call("c1", "get_order", `{"order_id":42}`), call("c2", "nope", `{}`)), "m", 5, 3),
 		withUsage(text("Shipped."), "m", 9, 2),
 	)
-	e := newEngine(t, client, store, harnesscore.WithEvents(rec), harnesscore.WithPricing(llm.PriceTable{"m": {InputPerMTok: 1, OutputPerMTok: 2}}))
-	st, err := e.Run(context.Background(), harnesscore.RunSpec{Model: "m", System: "sys", Input: "x", Tools: ct.src, Tenant: "t", MaxTokens: 100})
+	e := newEngine(t, client, store, ardvane.WithEvents(rec), ardvane.WithPricing(llm.PriceTable{"m": {InputPerMTok: 1, OutputPerMTok: 2}}))
+	st, err := e.Run(context.Background(), ardvane.RunSpec{Model: "m", System: "sys", Input: "x", Tools: ct.src, Tenant: "t", MaxTokens: 100})
 	if err != nil {
 		t.Fatal(err)
 	}
-	failed, _ := newEngine(t, llmtest.NewScripted(), store, harnesscore.WithEvents(rec)).Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x"})
+	failed, _ := newEngine(t, llmtest.NewScripted(), store, ardvane.WithEvents(rec)).Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x"})
 
 	cpSchema := compileSchema(t, "checkpoint.v1.json")
 	for _, id := range []string{st.RunID, failed.RunID} {
@@ -177,7 +177,7 @@ func TestApprovalAndInDoubtOutputMatchesSchemas(t *testing.T) {
 	cpSchema := compileSchema(t, "checkpoint.v1.json")
 	jSchema := compileSchema(t, "journal_entry.v1.json")
 	evSchema := compileSchema(t, "event.v1.json")
-	checkRun := func(store harnesscore.Store, runID string) {
+	checkRun := func(store ardvane.Store, runID string) {
 		t.Helper()
 		cp := load(t, store, runID)
 		b, _ := json.Marshal(cp)
@@ -198,13 +198,13 @@ func TestApprovalAndInDoubtOutputMatchesSchemas(t *testing.T) {
 	store := memstore.New()
 	p := newPayTools(t, false)
 	e := newEngine(t, llmtest.NewScripted(llmtest.Reply(call("c1", "refund", `{}`), call("c2", "refund", `{}`)), text("done")), store,
-		harnesscore.WithApprover(&countingApprover{verdict: harnesscore.VerdictPending}), harnesscore.WithEvents(rec))
-	if _, err := e.Run(ctx, harnesscore.RunSpec{RunID: "run-a", Model: "m", Input: "x", Tools: p.src}); !errors.Is(err, harnesscore.ErrSuspended) {
+		ardvane.WithApprover(&countingApprover{verdict: ardvane.VerdictPending}), ardvane.WithEvents(rec))
+	if _, err := e.Run(ctx, ardvane.RunSpec{RunID: "run-a", Model: "m", Input: "x", Tools: p.src}); !errors.Is(err, ardvane.ErrSuspended) {
 		t.Fatal(err)
 	}
 	checkRun(store, "run-a")
-	_ = e.Decide(ctx, "run-a", "c1", harnesscore.Decision{Verdict: harnesscore.VerdictReject, Reason: "no", By: "m"})
-	_ = e.Decide(ctx, "run-a", "c2", harnesscore.Decision{Verdict: harnesscore.VerdictApprove})
+	_ = e.Decide(ctx, "run-a", "c1", ardvane.Decision{Verdict: ardvane.VerdictReject, Reason: "no", By: "m"})
+	_ = e.Decide(ctx, "run-a", "c2", ardvane.Decision{Verdict: ardvane.VerdictApprove})
 	if _, err := e.Resume(ctx, "run-a", p.src); err != nil {
 		t.Fatal(err)
 	}
@@ -218,12 +218,12 @@ func TestApprovalAndInDoubtOutputMatchesSchemas(t *testing.T) {
 			t.Errorf("pending entry: %v\n%s", err, b)
 		}
 	}
-	if _, err := newEngine(t, llmtest.NewScripted(text("unsure")), crashStore, harnesscore.WithEvents(rec)).Resume(ctx, runID, pay.src); err != nil {
+	if _, err := newEngine(t, llmtest.NewScripted(text("unsure")), crashStore, ardvane.WithEvents(rec)).Resume(ctx, runID, pay.src); err != nil {
 		t.Fatal(err)
 	}
 	checkRun(crashStore, runID)
 
-	seen := map[harnesscore.EventType]bool{}
+	seen := map[ardvane.EventType]bool{}
 	for _, ev := range rec.all() {
 		seen[ev.Type] = true
 		b, _ := json.Marshal(ev)
@@ -231,7 +231,7 @@ func TestApprovalAndInDoubtOutputMatchesSchemas(t *testing.T) {
 			t.Errorf("event %s: %v\n%s", ev.Type, err, b)
 		}
 	}
-	for _, want := range []harnesscore.EventType{harnesscore.EventApprovalRequested, harnesscore.EventApprovalDecided, harnesscore.EventRunSuspended, harnesscore.EventToolCall} {
+	for _, want := range []ardvane.EventType{ardvane.EventApprovalRequested, ardvane.EventApprovalDecided, ardvane.EventRunSuspended, ardvane.EventToolCall} {
 		if !seen[want] {
 			t.Errorf("no %s event was checked", want)
 		}
@@ -244,17 +244,17 @@ func TestAgentStagesAndBudgetOutputMatchesSchemas(t *testing.T) {
 	cpSchema := compileSchema(t, "checkpoint.v1.json")
 	evSchema := compileSchema(t, "event.v1.json")
 	ct := newCounterTools(t)
-	v := harnesscore.ValidatorFunc(func(_ context.Context, req harnesscore.ValidationRequest) (harnesscore.Validation, error) {
-		return harnesscore.Validation{OK: req.Fixes > 0, Feedback: "again"}, nil
+	v := ardvane.ValidatorFunc(func(_ context.Context, req ardvane.ValidationRequest) (ardvane.Validation, error) {
+		return ardvane.Validation{OK: req.Fixes > 0, Feedback: "again"}, nil
 	})
 	same := func(id string) llmtest.Step { return llmtest.Reply(call(id, "get_order", `{}`)) }
 	client := llmtest.NewScripted(text("plan"), same("a"), same("b"), same("c"), text("raw"), text("report"), text("raw 2"),
 		withUsage(text("report 2"), "m", 500, 500))
 	store := memstore.New()
-	e := newEngine(t, client, store, harnesscore.WithEvents(rec), harnesscore.WithValidator(v))
-	_, err := e.Run(ctx, harnesscore.RunSpec{
+	e := newEngine(t, client, store, ardvane.WithEvents(rec), ardvane.WithValidator(v))
+	_, err := e.Run(ctx, ardvane.RunSpec{
 		RunID: "run-s", Model: "m", Input: "x", Tools: ct.src, PlanPrompt: "plan", ReportPrompt: "report",
-		Budget: harnesscore.Budget{Tokens: 900, WallTime: time.Hour, ToolCalls: 10},
+		Budget: ardvane.Budget{Tokens: 900, WallTime: time.Hour, ToolCalls: 10},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -268,7 +268,7 @@ func TestAgentStagesAndBudgetOutputMatchesSchemas(t *testing.T) {
 			t.Errorf("checkpoint has no %s: %s", s, b)
 		}
 	}
-	seen := map[harnesscore.EventType]bool{}
+	seen := map[ardvane.EventType]bool{}
 	for _, ev := range rec.all() {
 		seen[ev.Type] = true
 		b, _ := json.Marshal(ev)
@@ -276,7 +276,7 @@ func TestAgentStagesAndBudgetOutputMatchesSchemas(t *testing.T) {
 			t.Errorf("event %s: %v\n%s", ev.Type, err, b)
 		}
 	}
-	for _, want := range []harnesscore.EventType{harnesscore.EventStageStarted, harnesscore.EventValidated, harnesscore.EventStuckWarning} {
+	for _, want := range []ardvane.EventType{ardvane.EventStageStarted, ardvane.EventValidated, ardvane.EventStuckWarning} {
 		if !seen[want] {
 			t.Errorf("no %s event was checked", want)
 		}
@@ -284,8 +284,8 @@ func TestAgentStagesAndBudgetOutputMatchesSchemas(t *testing.T) {
 
 	// A budget failure.
 	client = llmtest.NewScripted(withUsage(same("d"), "m", 1000, 0), text("never asked"))
-	_, err = newEngine(t, client, store).Run(ctx, harnesscore.RunSpec{RunID: "run-b", Model: "m", Input: "x", Tools: ct.src, Budget: harnesscore.Budget{Tokens: 10}})
-	failKind(t, err, harnesscore.FailBudget)
+	_, err = newEngine(t, client, store).Run(ctx, ardvane.RunSpec{RunID: "run-b", Model: "m", Input: "x", Tools: ct.src, Budget: ardvane.Budget{Tokens: 10}})
+	failKind(t, err, ardvane.FailBudget)
 	b, _ = json.Marshal(load(t, store, "run-b"))
 	if err := validate(t, cpSchema, b); err != nil {
 		t.Errorf("budget checkpoint: %v\n%s", err, b)

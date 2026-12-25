@@ -1,6 +1,6 @@
-package harnesscore
+package ardvane
 
-// Boundary checks (principle 2 and 9 of the plan): harnesscore is a
+// Boundary checks (principle 2 and 9 of the plan): ardvane is a
 // standalone project. It never imports, vendors or names a host product, and
 // every third-party dependency is explicitly allowed, per package.
 //
@@ -21,7 +21,7 @@ import (
 	"testing"
 )
 
-const modulePath = "github.com/harnesscore/harnesscore"
+const modulePath = "github.com/ardvane/ardvane"
 
 // forbiddenNames must never appear in Go source, go.mod or import paths.
 // Matching is case-insensitive. Documentation (Markdown) is not scanned.
@@ -74,7 +74,7 @@ func TestNoForbiddenNamesInSource(t *testing.T) {
 		lower := bytes.ToLower(data)
 		for _, name := range forbiddenNames {
 			if bytes.Contains(lower, []byte(name)) {
-				t.Errorf("%s mentions %q: harnesscore must not reference a host product", path, name)
+				t.Errorf("%s mentions %q: ardvane must not reference a host product", path, name)
 			}
 		}
 		return nil

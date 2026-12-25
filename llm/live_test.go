@@ -6,7 +6,7 @@
 //
 // Each provider runs only if its key is set (Ollama: if it's running).
 // Prompts are synthetic, so free-tier keys are fine. Pick a model with
-// HARNESSCORE_<PROVIDER>_MODEL, otherwise one is chosen from the provider's
+// ARDVANE_<PROVIDER>_MODEL, otherwise one is chosen from the provider's
 // list and probed first.
 package llm_test
 
@@ -19,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/llm/anthropic"
-	"github.com/harnesscore/harnesscore/llm/gemini"
-	"github.com/harnesscore/harnesscore/llm/openaicompat"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/llm/anthropic"
+	"github.com/ardvane/ardvane/llm/gemini"
+	"github.com/ardvane/ardvane/llm/openaicompat"
 )
 
 type liveProvider struct {
@@ -39,38 +39,38 @@ type liveProvider struct {
 func providers() []liveProvider {
 	return []liveProvider{
 		{
-			name: "gemini", modelEnv: "HARNESSCORE_GEMINI_MODEL", keyEnvs: []string{"GEMINI_API_KEY", "GOOGLE_API_KEY"},
+			name: "gemini", modelEnv: "ARDVANE_GEMINI_MODEL", keyEnvs: []string{"GEMINI_API_KEY", "GOOGLE_API_KEY"},
 			prefs:     []string{"gemini-flash-lite-latest", "flash-lite", "flash"},
 			newClient: func(k string) (llm.Client, error) { return gemini.New(k) },
 			bad:       func() (llm.Client, error) { return gemini.New("invalid-key-for-test") },
 		},
 		{
-			name: "anthropic", modelEnv: "HARNESSCORE_ANTHROPIC_MODEL", keyEnvs: []string{"ANTHROPIC_API_KEY"},
+			name: "anthropic", modelEnv: "ARDVANE_ANTHROPIC_MODEL", keyEnvs: []string{"ANTHROPIC_API_KEY"},
 			prefs:     []string{"haiku", "sonnet"},
 			newClient: func(k string) (llm.Client, error) { return anthropic.New(k) },
 			bad:       func() (llm.Client, error) { return anthropic.New("invalid-key-for-test") },
 		},
 		{
-			name: "openai", modelEnv: "HARNESSCORE_OPENAI_MODEL", keyEnvs: []string{"OPENAI_API_KEY"},
+			name: "openai", modelEnv: "ARDVANE_OPENAI_MODEL", keyEnvs: []string{"OPENAI_API_KEY"},
 			prefs:     []string{"mini"},
 			newClient: func(k string) (llm.Client, error) { return openaicompat.New(openaicompat.OpenAI(), k) },
 			bad:       func() (llm.Client, error) { return openaicompat.New(openaicompat.OpenAI(), "invalid-key-for-test") },
 		},
 		{
-			name: "deepseek", modelEnv: "HARNESSCORE_DEEPSEEK_MODEL", keyEnvs: []string{"DEEPSEEK_API_KEY"},
+			name: "deepseek", modelEnv: "ARDVANE_DEEPSEEK_MODEL", keyEnvs: []string{"DEEPSEEK_API_KEY"},
 			prefs:     []string{"deepseek-flash", "flash", "deepseek-chat"},
 			newClient: func(k string) (llm.Client, error) { return openaicompat.New(openaicompat.DeepSeek(), k) },
 			bad:       func() (llm.Client, error) { return openaicompat.New(openaicompat.DeepSeek(), "invalid-key-for-test") },
 		},
 		{
-			name: "qwen", modelEnv: "HARNESSCORE_QWEN_MODEL", keyEnvs: []string{"DASHSCOPE_API_KEY"},
+			name: "qwen", modelEnv: "ARDVANE_QWEN_MODEL", keyEnvs: []string{"DASHSCOPE_API_KEY"},
 			prefs:     []string{"qwen-plus", "qwen-flash", "qwen"},
 			newClient: func(k string) (llm.Client, error) { return openaicompat.New(openaicompat.Qwen(), k) },
 			bad:       func() (llm.Client, error) { return openaicompat.New(openaicompat.Qwen(), "invalid-key-for-test") },
 		},
 		{
 			// Local only: ":cloud" models are never chosen (they send data off the machine).
-			name: "ollama", modelEnv: "HARNESSCORE_OLLAMA_MODEL",
+			name: "ollama", modelEnv: "ARDVANE_OLLAMA_MODEL",
 			// qwen2.5-coder is listed last: its Ollama template writes tool calls
 			// as plain text instead of real tool calls (seen 2026-11-25).
 			prefs: []string{"llama3.2:latest", "llama3", "qwen2.5-coder:7b"},
@@ -236,7 +236,7 @@ func TestLiveProviders(t *testing.T) {
 			})
 
 			t.Run("unknown model", func(t *testing.T) {
-				_, err := c.Chat(ctx, llm.Request{Model: "no-such-model-harnesscore-test", Messages: []llm.Message{llm.UserText("hi")}})
+				_, err := c.Chat(ctx, llm.Request{Model: "no-such-model-ardvane-test", Messages: []llm.Message{llm.UserText("hi")}})
 				t.Logf("error: %v", err)
 				if k := llm.KindOf(err); k != llm.ErrModelNotFound && k != llm.ErrInvalidRequest {
 					t.Errorf("kind = %q, want model_not_found (or invalid_request)", k)

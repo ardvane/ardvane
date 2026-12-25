@@ -7,9 +7,9 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/llm/gemini"
-	"github.com/harnesscore/harnesscore/llm/llmtest"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/llm/gemini"
+	"github.com/ardvane/ardvane/llm/llmtest"
 )
 
 func FuzzChatReply(f *testing.F) {

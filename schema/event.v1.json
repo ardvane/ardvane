@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/harnesscore/harnesscore/schema/event.v1.json",
+  "$id": "https://github.com/ardvane/ardvane/schema/event.v1.json",
   "title": "Event",
-  "description": "One thing that happened in a run (Go: harnesscore.Event). Events are also the run's trace (spans). They never carry message content, tool arguments or results. Readers must ignore unknown fields and unknown event types.",
+  "description": "One thing that happened in a run (Go: ardvane.Event). Events are also the run's trace (spans). They never carry message content, tool arguments or results. Readers must ignore unknown fields and unknown event types.",
   "type": "object",
   "required": ["schema_version", "type", "run_id", "time"],
   "properties": {

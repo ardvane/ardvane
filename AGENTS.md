@@ -1,6 +1,6 @@
-# Instructions for coding agents working on harnesscore
+# Instructions for coding agents working on ardvane
 
-harnesscore is a standalone, provider-agnostic Go agent harness. Read [README.md](README.md) and [CONTRIBUTING.md](CONTRIBUTING.md) first; the rules there apply to you.
+ardvane is a standalone, provider-agnostic Go agent harness. Read [README.md](README.md) and [CONTRIBUTING.md](CONTRIBUTING.md) first; the rules there apply to you.
 
 ## Hard rules
 

@@ -1,4 +1,4 @@
-package harnesscore_test
+package ardvane_test
 
 import (
 	"context"
@@ -9,11 +9,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/harnesscore/harnesscore"
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/llm/llmtest"
-	"github.com/harnesscore/harnesscore/store/memstore"
-	"github.com/harnesscore/harnesscore/tools"
+	"github.com/ardvane/ardvane"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/llm/llmtest"
+	"github.com/ardvane/ardvane/store/memstore"
+	"github.com/ardvane/ardvane/tools"
 )
 
 // payTools offers a destructive "refund" tool and an optionally idempotent
@@ -55,19 +55,19 @@ func (p *payTools) runs(name string) []string {
 
 type countingApprover struct {
 	asked    atomic.Int32
-	verdict  harnesscore.Verdict
+	verdict  ardvane.Verdict
 	reason   string
 	err      error
-	lastReq  harnesscore.ApprovalRequest
+	lastReq  ardvane.ApprovalRequest
 	lastLock sync.Mutex
 }
 
-func (a *countingApprover) Approve(_ context.Context, req harnesscore.ApprovalRequest) (harnesscore.Decision, error) {
+func (a *countingApprover) Approve(_ context.Context, req ardvane.ApprovalRequest) (ardvane.Decision, error) {
 	a.asked.Add(1)
 	a.lastLock.Lock()
 	a.lastReq = req
 	a.lastLock.Unlock()
-	return harnesscore.Decision{Verdict: a.verdict, Reason: a.reason, By: "tester"}, a.err
+	return ardvane.Decision{Verdict: a.verdict, Reason: a.reason, By: "tester"}, a.err
 }
 
 // ---- idempotency keys ----
@@ -75,7 +75,7 @@ func (a *countingApprover) Approve(_ context.Context, req harnesscore.ApprovalRe
 func TestToolsGetAStableIdempotencyKey(t *testing.T) {
 	p := newPayTools(t, false)
 	client := llmtest.NewScripted(llmtest.Reply(call("c1", "look", `{}`), call("c2", "pay", `{}`)), text("done"))
-	st, err := newEngine(t, client, memstore.New()).Run(context.Background(), harnesscore.RunSpec{RunID: "run-k", Model: "m", Input: "x", Tools: p.src})
+	st, err := newEngine(t, client, memstore.New()).Run(context.Background(), ardvane.RunSpec{RunID: "run-k", Model: "m", Input: "x", Tools: p.src})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,15 +98,15 @@ type crashDuringCall struct {
 	crashed, saveLost atomic.Bool
 }
 
-func (s *crashDuringCall) Put(ctx context.Context, e harnesscore.Entry) error {
-	if !s.crashed.Load() && e.Kind == harnesscore.EntryToolCall && !e.Pending {
+func (s *crashDuringCall) Put(ctx context.Context, e ardvane.Entry) error {
+	if !s.crashed.Load() && e.Kind == ardvane.EntryToolCall && !e.Pending {
 		s.crashed.Store(true)
 		return errors.New("simulated crash")
 	}
 	return s.Store.Put(ctx, e)
 }
 
-func (s *crashDuringCall) Save(ctx context.Context, cp harnesscore.Checkpoint) error {
+func (s *crashDuringCall) Save(ctx context.Context, cp ardvane.Checkpoint) error {
 	if s.crashed.Load() && s.saveLost.CompareAndSwap(false, true) {
 		return errors.New("simulated crash")
 	}
@@ -118,7 +118,7 @@ func crashMidPay(t *testing.T, idempotent bool) (*crashDuringCall, *payTools, st
 	store := &crashDuringCall{Store: memstore.New()}
 	p := newPayTools(t, idempotent)
 	client := llmtest.NewScripted(llmtest.Reply(call("c1", "pay", `{"amount":100}`)))
-	st, err := newEngine(t, client, store).Run(context.Background(), harnesscore.RunSpec{RunID: "run-pay", Model: "m", Input: "pay", Tools: p.src})
+	st, err := newEngine(t, client, store).Run(context.Background(), ardvane.RunSpec{RunID: "run-pay", Model: "m", Input: "pay", Tools: p.src})
 	if err == nil || len(p.runs("pay")) != 1 {
 		t.Fatalf("setup: err %v, pay runs %d", err, len(p.runs("pay")))
 	}
@@ -133,7 +133,7 @@ func TestInDoubtWriteIsNotRepeated(t *testing.T) {
 	store, p, runID := crashMidPay(t, false)
 	rec := &recorder{}
 	client := llmtest.NewScripted(text("I could not confirm the payment."))
-	st, err := newEngine(t, client, store, harnesscore.WithEvents(rec)).Resume(context.Background(), runID, p.src)
+	st, err := newEngine(t, client, store, ardvane.WithEvents(rec)).Resume(context.Background(), runID, p.src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestInDoubtWriteIsNotRepeated(t *testing.T) {
 	if !res.IsError || !strings.Contains(res.Content, "outcome of pay is unknown") {
 		t.Errorf("model was told %+v", res)
 	}
-	if ev := rec.of(harnesscore.EventToolCall); len(ev) != 1 || !ev[0].Tool.InDoubt {
+	if ev := rec.of(ardvane.EventToolCall); len(ev) != 1 || !ev[0].Tool.InDoubt {
 		t.Errorf("tool events = %+v", ev)
 	}
 	ent, _, _ := store.Get(context.Background(), runID, 1)
@@ -183,7 +183,7 @@ func TestReadsAreNotJournaledAsStarted(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := newEngine(t, llmtest.NewScripted(llmtest.Reply(call("c1", "look", `{}`)), text("done")), store).
-		Run(context.Background(), harnesscore.RunSpec{RunID: "run-r", Model: "m", Input: "x", Tools: src}); err != nil {
+		Run(context.Background(), ardvane.RunSpec{RunID: "run-r", Model: "m", Input: "x", Tools: src}); err != nil {
 		t.Fatal(err)
 	}
 	if sawPending.Load() {
@@ -196,9 +196,9 @@ func TestReadsAreNotJournaledAsStarted(t *testing.T) {
 func TestDestructiveCallWithoutApproverFailsTheRun(t *testing.T) {
 	p := newPayTools(t, false)
 	_, err := newEngine(t, llmtest.NewScripted(llmtest.Reply(call("c1", "look", `{}`), call("c2", "refund", `{}`))), memstore.New()).
-		Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x", Tools: p.src})
-	var re *harnesscore.RunError
-	if !errors.As(err, &re) || re.Kind != harnesscore.FailNoApprover || !strings.Contains(re.Message, "refund") {
+		Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x", Tools: p.src})
+	var re *ardvane.RunError
+	if !errors.As(err, &re) || re.Kind != ardvane.FailNoApprover || !strings.Contains(re.Message, "refund") {
 		t.Fatalf("err = %v", err)
 	}
 	if len(p.runs("refund"))+len(p.runs("look")) != 0 {
@@ -208,11 +208,11 @@ func TestDestructiveCallWithoutApproverFailsTheRun(t *testing.T) {
 
 func TestInlineApproval(t *testing.T) {
 	p := newPayTools(t, false)
-	a := &countingApprover{verdict: harnesscore.VerdictApprove}
+	a := &countingApprover{verdict: ardvane.VerdictApprove}
 	rec := &recorder{}
 	client := llmtest.NewScripted(llmtest.Reply(call("c1", "refund", `{"order":7}`)), text("Refunded."))
-	st, err := newEngine(t, client, memstore.New(), harnesscore.WithApprover(a), harnesscore.WithEvents(rec)).
-		Run(context.Background(), harnesscore.RunSpec{RunID: "run-a", Tenant: "t1", Model: "m", Input: "x", Tools: p.src})
+	st, err := newEngine(t, client, memstore.New(), ardvane.WithApprover(a), ardvane.WithEvents(rec)).
+		Run(context.Background(), ardvane.RunSpec{RunID: "run-a", Tenant: "t1", Model: "m", Input: "x", Tools: p.src})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestInlineApproval(t *testing.T) {
 	if req.RunID != "run-a" || req.Tenant != "t1" || req.Call.Name != "refund" || req.Risk != tools.RiskDestructive || req.IdempotencyKey != "run-a-1" {
 		t.Errorf("approval request = %+v", req)
 	}
-	if d := st.Approvals["c1"]; d.Verdict != harnesscore.VerdictApprove || d.By != "tester" || d.DecidedAt.IsZero() {
+	if d := st.Approvals["c1"]; d.Verdict != ardvane.VerdictApprove || d.By != "tester" || d.DecidedAt.IsZero() {
 		t.Errorf("recorded decision = %+v", d)
 	}
 	if got := strings.Join(rec.types(), ","); got != "run_started,llm_call,approval_requested,approval_decided,tool_call,llm_call,run_completed" {
@@ -233,10 +233,10 @@ func TestInlineApproval(t *testing.T) {
 
 func TestRejectedCallIsNotRun(t *testing.T) {
 	p := newPayTools(t, false)
-	a := &countingApprover{verdict: harnesscore.VerdictReject, reason: "refunds over $50 need a manager"}
+	a := &countingApprover{verdict: ardvane.VerdictReject, reason: "refunds over $50 need a manager"}
 	client := llmtest.NewScripted(llmtest.Reply(call("c1", "look", `{}`), call("c2", "refund", `{}`), call("c3", "look", `{}`)), text("I can't refund that."))
-	st, err := newEngine(t, client, memstore.New(), harnesscore.WithApprover(a)).
-		Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x", Tools: p.src})
+	st, err := newEngine(t, client, memstore.New(), ardvane.WithApprover(a)).
+		Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x", Tools: p.src})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,10 +254,10 @@ func TestRejectedCallIsNotRun(t *testing.T) {
 
 func TestApprovalForWrites(t *testing.T) {
 	p := newPayTools(t, false)
-	a := &countingApprover{verdict: harnesscore.VerdictApprove}
+	a := &countingApprover{verdict: ardvane.VerdictApprove}
 	client := llmtest.NewScripted(llmtest.Reply(call("c1", "look", `{}`), call("c2", "pay", `{}`)), text("ok"))
-	if _, err := newEngine(t, client, memstore.New(), harnesscore.WithApprover(a), harnesscore.WithApprovalFor(tools.RiskWrite, tools.RiskDestructive)).
-		Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x", Tools: p.src}); err != nil {
+	if _, err := newEngine(t, client, memstore.New(), ardvane.WithApprover(a), ardvane.WithApprovalFor(tools.RiskWrite, tools.RiskDestructive)).
+		Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x", Tools: p.src}); err != nil {
 		t.Fatal(err)
 	}
 	if a.asked.Load() != 1 || a.lastReq.Call.Name != "pay" {
@@ -272,10 +272,10 @@ func TestBadApproverFailsTheRun(t *testing.T) {
 		"wrong verdict": {verdict: "maybe"},
 	} {
 		p := newPayTools(t, false)
-		_, err := newEngine(t, llmtest.NewScripted(llmtest.Reply(call("c1", "refund", `{}`))), memstore.New(), harnesscore.WithApprover(a)).
-			Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x", Tools: p.src})
-		var re *harnesscore.RunError
-		if !errors.As(err, &re) || re.Kind != harnesscore.FailApproval || len(p.runs("refund")) != 0 {
+		_, err := newEngine(t, llmtest.NewScripted(llmtest.Reply(call("c1", "refund", `{}`))), memstore.New(), ardvane.WithApprover(a)).
+			Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x", Tools: p.src})
+		var re *ardvane.RunError
+		if !errors.As(err, &re) || re.Kind != ardvane.FailApproval || len(p.runs("refund")) != 0 {
 			t.Errorf("%s: err = %v, refund runs %d", name, err, len(p.runs("refund")))
 		}
 	}
@@ -286,39 +286,39 @@ func TestBadApproverFailsTheRun(t *testing.T) {
 func TestAsyncApprovalSuspendsAndResumes(t *testing.T) {
 	store := memstore.New()
 	p := newPayTools(t, false)
-	pending := &countingApprover{verdict: harnesscore.VerdictPending}
+	pending := &countingApprover{verdict: ardvane.VerdictPending}
 	rec := &recorder{}
-	e := newEngine(t, llmtest.NewScripted(llmtest.Reply(call("c1", "refund", `{}`))), store, harnesscore.WithApprover(pending), harnesscore.WithEvents(rec))
-	st, err := e.Run(context.Background(), harnesscore.RunSpec{RunID: "run-s", Model: "m", Input: "refund order 7", Tools: p.src})
-	if !errors.Is(err, harnesscore.ErrSuspended) || st.Status != harnesscore.StatusSuspended || len(p.runs("refund")) != 0 {
+	e := newEngine(t, llmtest.NewScripted(llmtest.Reply(call("c1", "refund", `{}`))), store, ardvane.WithApprover(pending), ardvane.WithEvents(rec))
+	st, err := e.Run(context.Background(), ardvane.RunSpec{RunID: "run-s", Model: "m", Input: "refund order 7", Tools: p.src})
+	if !errors.Is(err, ardvane.ErrSuspended) || st.Status != ardvane.StatusSuspended || len(p.runs("refund")) != 0 {
 		t.Fatalf("run = %s, %v, refund runs %d", st.Status, err, len(p.runs("refund")))
 	}
-	if load(t, store, "run-s").State.Status != harnesscore.StatusSuspended {
+	if load(t, store, "run-s").State.Status != ardvane.StatusSuspended {
 		t.Error("suspension not stored")
 	}
-	if ev := rec.of(harnesscore.EventRunSuspended); len(ev) != 1 {
+	if ev := rec.of(ardvane.EventRunSuspended); len(ev) != 1 {
 		t.Errorf("run_suspended events = %d", len(ev))
 	}
 
 	// Still undecided: resuming suspends again without running anything.
-	if _, err := e.Resume(context.Background(), "run-s", p.src); !errors.Is(err, harnesscore.ErrSuspended) || len(p.runs("refund")) != 0 {
+	if _, err := e.Resume(context.Background(), "run-s", p.src); !errors.Is(err, ardvane.ErrSuspended) || len(p.runs("refund")) != 0 {
 		t.Fatalf("resume while undecided = %v", err)
 	}
 
 	// A person approves, maybe in another process after a deploy.
-	later := newEngine(t, llmtest.NewScripted(text("Refunded.")), store, harnesscore.WithApprover(pending), harnesscore.WithEvents(rec))
-	if err := later.Decide(context.Background(), "run-s", "c1", harnesscore.Decision{Verdict: harnesscore.VerdictApprove, By: "manager"}); err != nil {
+	later := newEngine(t, llmtest.NewScripted(text("Refunded.")), store, ardvane.WithApprover(pending), ardvane.WithEvents(rec))
+	if err := later.Decide(context.Background(), "run-s", "c1", ardvane.Decision{Verdict: ardvane.VerdictApprove, By: "manager"}); err != nil {
 		t.Fatal(err)
 	}
 	// Recording the same decision again is harmless; a different one is not.
-	if err := later.Decide(context.Background(), "run-s", "c1", harnesscore.Decision{Verdict: harnesscore.VerdictApprove}); err != nil {
+	if err := later.Decide(context.Background(), "run-s", "c1", ardvane.Decision{Verdict: ardvane.VerdictApprove}); err != nil {
 		t.Errorf("repeated decision = %v", err)
 	}
-	if err := later.Decide(context.Background(), "run-s", "c1", harnesscore.Decision{Verdict: harnesscore.VerdictReject}); !errors.Is(err, harnesscore.ErrAlreadyDecided) {
+	if err := later.Decide(context.Background(), "run-s", "c1", ardvane.Decision{Verdict: ardvane.VerdictReject}); !errors.Is(err, ardvane.ErrAlreadyDecided) {
 		t.Errorf("conflicting decision = %v", err)
 	}
 	st, err = later.Resume(context.Background(), "run-s", p.src)
-	if err != nil || st.Status != harnesscore.StatusCompleted || st.Output != "Refunded." {
+	if err != nil || st.Status != ardvane.StatusCompleted || st.Output != "Refunded." {
 		t.Fatalf("resumed = %s %q, %v", st.Status, st.Output, err)
 	}
 	if keys := p.runs("refund"); len(keys) != 1 || keys[0] != "run-s-1" {
@@ -327,10 +327,10 @@ func TestAsyncApprovalSuspendsAndResumes(t *testing.T) {
 	if d := st.Approvals["c1"]; d.By != "manager" {
 		t.Errorf("decision = %+v", d)
 	}
-	if ev := rec.of(harnesscore.EventApprovalDecided); len(ev) != 1 || ev[0].Approval.Verdict != harnesscore.VerdictApprove {
+	if ev := rec.of(ardvane.EventApprovalDecided); len(ev) != 1 || ev[0].Approval.Verdict != ardvane.VerdictApprove {
 		t.Errorf("approval_decided events = %+v", ev)
 	}
-	if err := later.Decide(context.Background(), "run-s", "c1", harnesscore.Decision{Verdict: harnesscore.VerdictApprove}); !errors.Is(err, harnesscore.ErrNotSuspended) {
+	if err := later.Decide(context.Background(), "run-s", "c1", ardvane.Decision{Verdict: ardvane.VerdictApprove}); !errors.Is(err, ardvane.ErrNotSuspended) {
 		t.Errorf("decide on a completed run = %v", err)
 	}
 }
@@ -338,18 +338,18 @@ func TestAsyncApprovalSuspendsAndResumes(t *testing.T) {
 func TestDecideValidates(t *testing.T) {
 	store := memstore.New()
 	p := newPayTools(t, false)
-	e := newEngine(t, llmtest.NewScripted(llmtest.Reply(call("c1", "refund", `{}`))), store, harnesscore.WithApprover(&countingApprover{verdict: harnesscore.VerdictPending}))
-	if _, err := e.Run(context.Background(), harnesscore.RunSpec{RunID: "run-v", Model: "m", Input: "x", Tools: p.src}); !errors.Is(err, harnesscore.ErrSuspended) {
+	e := newEngine(t, llmtest.NewScripted(llmtest.Reply(call("c1", "refund", `{}`))), store, ardvane.WithApprover(&countingApprover{verdict: ardvane.VerdictPending}))
+	if _, err := e.Run(context.Background(), ardvane.RunSpec{RunID: "run-v", Model: "m", Input: "x", Tools: p.src}); !errors.Is(err, ardvane.ErrSuspended) {
 		t.Fatal(err)
 	}
-	ok := harnesscore.Decision{Verdict: harnesscore.VerdictApprove}
-	if err := e.Decide(context.Background(), "run-v", "c1", harnesscore.Decision{Verdict: harnesscore.VerdictPending}); err == nil {
+	ok := ardvane.Decision{Verdict: ardvane.VerdictApprove}
+	if err := e.Decide(context.Background(), "run-v", "c1", ardvane.Decision{Verdict: ardvane.VerdictPending}); err == nil {
 		t.Error("accepted a pending decision")
 	}
 	if err := e.Decide(context.Background(), "run-v", "nope", ok); err == nil {
 		t.Error("accepted a decision for a call that isn't pending")
 	}
-	if err := e.Decide(context.Background(), "missing", "c1", ok); !errors.Is(err, harnesscore.ErrNotFound) {
+	if err := e.Decide(context.Background(), "missing", "c1", ok); !errors.Is(err, ardvane.ErrNotFound) {
 		t.Errorf("unknown run = %v", err)
 	}
 }
@@ -359,11 +359,11 @@ func TestAsyncRejection(t *testing.T) {
 	store := memstore.New()
 	p := newPayTools(t, false)
 	e := newEngine(t, llmtest.NewScripted(llmtest.Reply(call("c1", "refund", `{}`)), text("Not refunded.")), store,
-		harnesscore.WithApprover(&countingApprover{verdict: harnesscore.VerdictPending}))
-	if _, err := e.Run(context.Background(), harnesscore.RunSpec{RunID: "run-x", Model: "m", Input: "x", Tools: p.src}); !errors.Is(err, harnesscore.ErrSuspended) {
+		ardvane.WithApprover(&countingApprover{verdict: ardvane.VerdictPending}))
+	if _, err := e.Run(context.Background(), ardvane.RunSpec{RunID: "run-x", Model: "m", Input: "x", Tools: p.src}); !errors.Is(err, ardvane.ErrSuspended) {
 		t.Fatal(err)
 	}
-	if err := e.Decide(context.Background(), "run-x", "c1", harnesscore.Decision{Verdict: harnesscore.VerdictReject, Reason: "fraud check"}); err != nil {
+	if err := e.Decide(context.Background(), "run-x", "c1", ardvane.Decision{Verdict: ardvane.VerdictReject, Reason: "fraud check"}); err != nil {
 		t.Fatal(err)
 	}
 	st, err := e.Resume(context.Background(), "run-x", p.src)
@@ -377,13 +377,13 @@ func TestAsyncRejection(t *testing.T) {
 func TestApprovalIsNotAskedTwiceAfterACrash(t *testing.T) {
 	store := &crashAfterTools{Store: memstore.New()}
 	p := newPayTools(t, false)
-	a := &countingApprover{verdict: harnesscore.VerdictApprove}
-	st, err := newEngine(t, llmtest.NewScripted(llmtest.Reply(call("c1", "refund", `{}`))), store, harnesscore.WithApprover(a)).
-		Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x", Tools: p.src})
+	a := &countingApprover{verdict: ardvane.VerdictApprove}
+	st, err := newEngine(t, llmtest.NewScripted(llmtest.Reply(call("c1", "refund", `{}`))), store, ardvane.WithApprover(a)).
+		Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x", Tools: p.src})
 	if err == nil || len(p.runs("refund")) != 1 {
 		t.Fatalf("setup: err %v, refund runs %d", err, len(p.runs("refund")))
 	}
-	if _, err := newEngine(t, llmtest.NewScripted(text("Done.")), store, harnesscore.WithApprover(a)).Resume(context.Background(), st.RunID, p.src); err != nil {
+	if _, err := newEngine(t, llmtest.NewScripted(text("Done.")), store, ardvane.WithApprover(a)).Resume(context.Background(), st.RunID, p.src); err != nil {
 		t.Fatal(err)
 	}
 	if a.asked.Load() != 1 || len(p.runs("refund")) != 1 {
@@ -398,7 +398,7 @@ type crashAfterTools struct {
 	lost atomic.Bool
 }
 
-func (s *crashAfterTools) Save(ctx context.Context, cp harnesscore.Checkpoint) error {
+func (s *crashAfterTools) Save(ctx context.Context, cp ardvane.Checkpoint) error {
 	msgs := cp.State.Messages
 	if len(msgs) > 0 && msgs[len(msgs)-1].Role == llm.RoleTool && s.lost.CompareAndSwap(false, true) {
 		return errors.New("simulated crash")
@@ -414,9 +414,9 @@ func TestApprovalUsesUnknownRiskAsDestructive(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = newEngine(t, llmtest.NewScripted(llmtest.Reply(call("c1", "mystery", `{}`))), memstore.New()).
-		Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x", Tools: src})
-	var re *harnesscore.RunError
-	if !errors.As(err, &re) || re.Kind != harnesscore.FailNoApprover {
+		Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x", Tools: src})
+	var re *ardvane.RunError
+	if !errors.As(err, &re) || re.Kind != ardvane.FailNoApprover {
 		t.Errorf("err = %v: a tool without a risk must need approval", err)
 	}
 }

@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/harnesscore/harnesscore/llm"
+	"github.com/ardvane/ardvane/llm"
 )
 
 const (

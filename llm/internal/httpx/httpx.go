@@ -17,14 +17,14 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/harnesscore/harnesscore/llm"
+	"github.com/ardvane/ardvane/llm"
 )
 
 // MaxResponseBytes caps how much of a provider response is read.
 const MaxResponseBytes = 32 << 20
 
-// UserAgent identifies harnesscore to providers without identifying the user.
-const UserAgent = "harnesscore"
+// UserAgent identifies ardvane to providers without identifying the user.
+const UserAgent = "ardvane"
 
 // Response is a provider's HTTP response.
 type Response struct {

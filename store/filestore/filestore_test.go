@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/harnesscore/harnesscore"
-	"github.com/harnesscore/harnesscore/harnesstest"
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/store/filestore"
+	"github.com/ardvane/ardvane"
+	"github.com/ardvane/ardvane/harnesstest"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/store/filestore"
 )
 
 func newStore(t *testing.T) *filestore.Store {
@@ -27,29 +27,29 @@ func newStore(t *testing.T) *filestore.Store {
 }
 
 func TestConformance(t *testing.T) {
-	harnesstest.TestCheckpointer(t, func(t *testing.T) harnesscore.Checkpointer { return newStore(t) })
-	harnesstest.TestJournal(t, func(t *testing.T) harnesscore.Journal { return newStore(t) })
+	harnesstest.TestCheckpointer(t, func(t *testing.T) ardvane.Checkpointer { return newStore(t) })
+	harnesstest.TestJournal(t, func(t *testing.T) ardvane.Journal { return newStore(t) })
 }
 
 var ctx = context.Background()
 
-func state(runID string) harnesscore.State {
+func state(runID string) ardvane.State {
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	return harnesscore.State{
-		RunID: runID, Status: harnesscore.StatusRunning, Model: "model-x",
+	return ardvane.State{
+		RunID: runID, Status: ardvane.StatusRunning, Model: "model-x",
 		Messages: []llm.Message{llm.UserText("hello")}, MaxTurns: 5, CreatedAt: now, UpdatedAt: now,
 	}
 }
 
-func cp(runID string, v int) harnesscore.Checkpoint {
-	return harnesscore.Checkpoint{SchemaVersion: harnesscore.CheckpointSchemaVersion, Version: v, State: state(runID)}
+func cp(runID string, v int) ardvane.Checkpoint {
+	return ardvane.Checkpoint{SchemaVersion: ardvane.CheckpointSchemaVersion, Version: v, State: state(runID)}
 }
 
-func toolEntry(runID string, seq int, content string) harnesscore.Entry {
-	return harnesscore.Entry{
-		SchemaVersion: harnesscore.JournalSchemaVersion, RunID: runID, Seq: seq, Kind: harnesscore.EntryToolCall,
+func toolEntry(runID string, seq int, content string) ardvane.Entry {
+	return ardvane.Entry{
+		SchemaVersion: ardvane.JournalSchemaVersion, RunID: runID, Seq: seq, Kind: ardvane.EntryToolCall,
 		Fingerprint: "sha256:abc", Time: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
-		Tool: &harnesscore.ToolEntry{CallID: "c1", Name: "get_order", Content: content},
+		Tool: &ardvane.ToolEntry{CallID: "c1", Name: "get_order", Content: content},
 	}
 }
 
@@ -98,7 +98,7 @@ func TestTwoStoresOnOneDirectory(t *testing.T) {
 	if _, found, _ := b.Get(ctx, "run-1", 0); !found {
 		t.Fatal("b doesn't see a's entry")
 	}
-	if err := b.Put(ctx, toolEntry("run-1", 0, "from b")); !errors.Is(err, harnesscore.ErrEntryExists) {
+	if err := b.Put(ctx, toolEntry("run-1", 0, "from b")); !errors.Is(err, ardvane.ErrEntryExists) {
 		t.Errorf("b overwrote a's entry: %v", err)
 	}
 	if err := b.Put(ctx, toolEntry("run-1", 1, "from b")); err != nil {
@@ -117,14 +117,14 @@ func TestTwoStoresOnOneDirectory(t *testing.T) {
 	if err := b.Put(ctx, toolEntry("run-1", 2, "outcome")); err != nil {
 		t.Fatalf("b can't record the outcome of a's pending call: %v", err)
 	}
-	if err := a.Put(ctx, toolEntry("run-1", 2, "second outcome")); !errors.Is(err, harnesscore.ErrEntryExists) {
+	if err := a.Put(ctx, toolEntry("run-1", 2, "second outcome")); !errors.Is(err, ardvane.ErrEntryExists) {
 		t.Errorf("a pending entry was replaced twice: %v", err)
 	}
 
 	if err := a.Save(ctx, cp("run-1", 1)); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Save(ctx, cp("run-1", 1)); !errors.Is(err, harnesscore.ErrConflict) {
+	if err := b.Save(ctx, cp("run-1", 1)); !errors.Is(err, ardvane.ErrConflict) {
 		t.Errorf("b overwrote a's checkpoint: %v", err)
 	}
 }
@@ -165,7 +165,7 @@ func TestPartialLastLineFromACrashIsIgnoredThenCutOff(t *testing.T) {
 	}
 }
 
-func filestoreGet(t *testing.T, dir, runID string, seq int) (harnesscore.Entry, bool, error) {
+func filestoreGet(t *testing.T, dir, runID string, seq int) (ardvane.Entry, bool, error) {
 	t.Helper()
 	s, err := filestore.New(dir)
 	if err != nil {
@@ -216,7 +216,7 @@ func TestDamagedCheckpointFailsClosed(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"version": 1, "sta`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Load(ctx, "run-1"); err == nil || errors.Is(err, harnesscore.ErrNotFound) {
+	if _, err := s.Load(ctx, "run-1"); err == nil || errors.Is(err, ardvane.ErrNotFound) {
 		t.Errorf("Load of a damaged checkpoint = %v", err)
 	}
 	if err := s.Save(ctx, cp("run-1", 2)); err == nil {
@@ -256,7 +256,7 @@ func TestRunIDsCantEscapeTheDirectory(t *testing.T) {
 		if err := s.Save(ctx, c); err == nil || !strings.Contains(err.Error(), "invalid run ID") {
 			t.Errorf("Save(%q) = %v", id, err)
 		}
-		if _, err := s.Load(ctx, id); err == nil || errors.Is(err, harnesscore.ErrNotFound) {
+		if _, err := s.Load(ctx, id); err == nil || errors.Is(err, ardvane.ErrNotFound) {
 			t.Errorf("Load(%q) = %v", id, err)
 		}
 		if err := s.Put(ctx, toolEntry(id, 0, "x")); err == nil {

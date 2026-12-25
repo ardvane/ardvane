@@ -1,4 +1,4 @@
-// Package schema embeds harnesscore's versioned JSON Schemas, the
+// Package schema embeds ardvane's versioned JSON Schemas, the
 // language-neutral contract for everything that crosses a process or version
 // boundary. See README.md in this directory for the conventions.
 package schema

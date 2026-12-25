@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/llm/llmtest"
-	"github.com/harnesscore/harnesscore/llm/openaicompat"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/llm/llmtest"
+	"github.com/ardvane/ardvane/llm/openaicompat"
 )
 
 func FuzzChatReply(f *testing.F) {

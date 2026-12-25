@@ -1,4 +1,4 @@
-package harnesscore
+package ardvane
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/harnesscore/harnesscore/llm"
+	"github.com/ardvane/ardvane/llm"
 )
 
 // Status is where a run is in its life.
@@ -117,10 +117,10 @@ type Checkpoint struct {
 
 var (
 	// ErrNotFound means there is no checkpoint for the run.
-	ErrNotFound = errors.New("harnesscore: run not found")
+	ErrNotFound = errors.New("ardvane: run not found")
 	// ErrConflict means a checkpoint's Version is not the stored version
 	// plus one: someone else saved the run, or the run ID is taken.
-	ErrConflict = errors.New("harnesscore: checkpoint version conflict")
+	ErrConflict = errors.New("ardvane: checkpoint version conflict")
 )
 
 // Checkpointer stores the latest checkpoint of each run.

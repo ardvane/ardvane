@@ -13,7 +13,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/harnesscore/harnesscore/llm"
+	"github.com/ardvane/ardvane/llm"
 )
 
 // Risk says how much harm a tool call can do. The zero value (and any

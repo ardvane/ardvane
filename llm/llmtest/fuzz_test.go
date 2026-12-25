@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/llm/llmtest"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/llm/llmtest"
 )
 
 func TestFuzzStatus(t *testing.T) {

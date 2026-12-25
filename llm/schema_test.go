@@ -9,11 +9,11 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/schema"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/schema"
 )
 
-const messageSchemaID = "https://github.com/harnesscore/harnesscore/schema/message.v1.json"
+const messageSchemaID = "https://github.com/ardvane/ardvane/schema/message.v1.json"
 
 func compileMessageSchema(t *testing.T) *jsonschema.Schema {
 	t.Helper()

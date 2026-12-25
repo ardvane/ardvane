@@ -11,7 +11,7 @@
 //	DASHSCOPE_API_KEY                 qwen
 //	a running Ollama (OLLAMA_HOST)    ollama
 //
-// HARNESSCORE_PROVIDER picks one explicitly and HARNESSCORE_MODEL a model
+// ARDVANE_PROVIDER picks one explicitly and ARDVANE_MODEL a model
 // (or use WithProvider and WithModel).
 //
 // The model comes from the provider's own live list, matched against
@@ -32,10 +32,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/llm/anthropic"
-	"github.com/harnesscore/harnesscore/llm/gemini"
-	"github.com/harnesscore/harnesscore/llm/openaicompat"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/llm/anthropic"
+	"github.com/ardvane/ardvane/llm/gemini"
+	"github.com/ardvane/ardvane/llm/openaicompat"
 )
 
 // Choice is the provider and model to use.
@@ -123,10 +123,10 @@ func FromEnv(ctx context.Context, opts ...Option) (Choice, error) {
 		o(&c)
 	}
 	if c.provider == "" {
-		c.provider = strings.TrimSpace(c.getenv("HARNESSCORE_PROVIDER"))
+		c.provider = strings.TrimSpace(c.getenv("ARDVANE_PROVIDER"))
 	}
 	if c.model == "" {
-		c.model = strings.TrimSpace(c.getenv("HARNESSCORE_MODEL"))
+		c.model = strings.TrimSpace(c.getenv("ARDVANE_MODEL"))
 	}
 
 	p, key, err := c.pick(ctx)
@@ -267,7 +267,7 @@ func (c *config) client(p provider, key string) (llm.Client, error) {
 func (c *config) chooseModel(ctx context.Context, p provider, client llm.Client) (string, error) {
 	lister, ok := client.(llm.ModelLister)
 	if !ok {
-		return "", fmt.Errorf("auto: %s can't list models; set HARNESSCORE_MODEL", p.name)
+		return "", fmt.Errorf("auto: %s can't list models; set ARDVANE_MODEL", p.name)
 	}
 	listed, err := lister.ListModels(ctx)
 	if err != nil {
@@ -303,7 +303,7 @@ func (c *config) chooseModel(ctx context.Context, p provider, client llm.Client)
 		}
 		errs = append(errs, err)
 	}
-	return "", fmt.Errorf("auto: no %s model answered (tried %s; set HARNESSCORE_MODEL to choose one): %w",
+	return "", fmt.Errorf("auto: no %s model answered (tried %s; set ARDVANE_MODEL to choose one): %w",
 		p.name, strings.Join(tried, ", "), errors.Join(errs...))
 }
 

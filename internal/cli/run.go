@@ -13,19 +13,19 @@ import (
 	"sync"
 	"time"
 
-	"github.com/harnesscore/harnesscore"
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/llm/auto"
-	"github.com/harnesscore/harnesscore/store/filestore"
-	"github.com/harnesscore/harnesscore/tools"
-	"github.com/harnesscore/harnesscore/tools/fstools"
+	"github.com/ardvane/ardvane"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/llm/auto"
+	"github.com/ardvane/ardvane/store/filestore"
+	"github.com/ardvane/ardvane/tools"
+	"github.com/ardvane/ardvane/tools/fstools"
 )
 
 // retryPolicy waits longer than the engine's default: free tiers ask for
 // waits of up to a minute when a per-minute limit runs out, and a person at
 // a terminal would rather wait than start over.
-func retryPolicy() harnesscore.RetryPolicy {
-	return harnesscore.RetryPolicy{MaxAttempts: 4, Budget: 20, BaseDelay: 2 * time.Second, MaxDelay: 90 * time.Second}
+func retryPolicy() ardvane.RetryPolicy {
+	return ardvane.RetryPolicy{MaxAttempts: 4, Budget: 20, BaseDelay: 2 * time.Second, MaxDelay: 90 * time.Second}
 }
 
 // Safe defaults for a run (principle 14): every one can be raised with a
@@ -49,10 +49,10 @@ type runFlags struct {
 
 func runCmd(ctx context.Context, args []string, env Env) int {
 	var f runFlags
-	fs := flag.NewFlagSet("harnesscore run", flag.ContinueOnError)
+	fs := flag.NewFlagSet("ardvane run", flag.ContinueOnError)
 	fs.SetOutput(env.Stderr)
 	fs.BoolVar(&f.cont, "continue", false, "continue the latest session: resume it if it was interrupted, or follow up on it with a new task")
-	fs.StringVar(&f.resume, "resume", "", "continue the session with this ID (see harnesscore sessions)")
+	fs.StringVar(&f.resume, "resume", "", "continue the session with this ID (see ardvane sessions)")
 	fs.StringVar(&f.provider, "provider", "", "provider to use ("+strings.Join(auto.Names(), ", ")+")")
 	fs.StringVar(&f.model, "model", "", "model to use (default: picked from the provider's list and tested)")
 	fs.IntVar(&f.maxTurns, "max-turns", defaultMaxTurns, "most model calls in the run")
@@ -67,20 +67,20 @@ func runCmd(ctx context.Context, args []string, env Env) int {
 	task := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	switch {
 	case f.cont && f.resume != "":
-		fmt.Fprintln(env.Stderr, "harnesscore: use --continue or --resume, not both")
+		fmt.Fprintln(env.Stderr, "ardvane: use --continue or --resume, not both")
 		return exitUsage
 	case !f.cont && f.resume == "" && task == "":
-		fmt.Fprintln(env.Stderr, "harnesscore: what should the agent do? usage: harnesscore run \"task\"")
+		fmt.Fprintln(env.Stderr, "ardvane: what should the agent do? usage: ardvane run \"task\"")
 		return exitUsage
 	case f.maxTurns <= 0 || f.tokenBudget <= 0 || f.timeBudget <= 0:
-		fmt.Fprintln(env.Stderr, "harnesscore: --max-turns, --token-budget and --time-budget must be positive")
+		fmt.Fprintln(env.Stderr, "ardvane: --max-turns, --token-budget and --time-budget must be positive")
 		return exitUsage
 	}
 	r := &runner{env: env, flags: f, task: task}
 	return r.run(ctx)
 }
 
-// runner carries one "harnesscore run".
+// runner carries one "ardvane run".
 type runner struct {
 	env   Env
 	flags runFlags
@@ -91,7 +91,7 @@ type runner struct {
 }
 
 func (r *runner) fail(format string, args ...any) int {
-	fmt.Fprintf(r.env.Stderr, "harnesscore: "+format+"\n", args...)
+	fmt.Fprintf(r.env.Stderr, "ardvane: "+format+"\n", args...)
 	return exitFailed
 }
 
@@ -121,11 +121,11 @@ func (r *runner) run(ctx context.Context) int {
 		st := prev.State
 		switch {
 		case r.task == "" && st.Status.Done():
-			return r.fail("session %s is %s, so there's nothing to resume. To follow up on it, give a task: harnesscore run --resume %s \"next task\"", prev.ID, st.Status, prev.ID)
+			return r.fail("session %s is %s, so there's nothing to resume. To follow up on it, give a task: ardvane run --resume %s \"next task\"", prev.ID, st.Status, prev.ID)
 		case r.task == "":
 			resume = true
-		case st.Status != harnesscore.StatusCompleted:
-			return r.fail("session %s is %s, not completed: resume it first (harnesscore run --resume %s, without a task)", prev.ID, st.Status, prev.ID)
+		case st.Status != ardvane.StatusCompleted:
+			return r.fail("session %s is %s, not completed: resume it first (ardvane run --resume %s, without a task)", prev.ID, st.Status, prev.ID)
 		default:
 			messages = append(append([]llm.Message(nil), st.Messages...), llm.UserText(r.task))
 		}
@@ -188,21 +188,21 @@ func (r *runner) run(ctx context.Context) int {
 		return r.fail("%v", err)
 	}
 	defer events.Close()
-	logFile, err := os.OpenFile(filepath.Join(dir, "harnesscore.log"), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	logFile, err := os.OpenFile(filepath.Join(dir, "ardvane.log"), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		return r.fail("%v", err)
 	}
 	defer logFile.Close()
 
-	engine, err := harnesscore.New(choice.Client, r.store,
-		harnesscore.WithEvents(harnesscore.MultiSink(harnesscore.NewJSONLSink(events), newPrinter(r.env.Stderr))),
-		harnesscore.WithLogger(slog.New(&noticeHandler{Handler: slog.NewTextHandler(logFile, nil), out: r.env.Stderr})),
-		harnesscore.WithRetry(retryPolicy()),
-		harnesscore.WithApprover(newTerminalApprover(r.env.Stdin, r.env.Stderr, r.env.Interactive)),
+	engine, err := ardvane.New(choice.Client, r.store,
+		ardvane.WithEvents(ardvane.MultiSink(ardvane.NewJSONLSink(events), newPrinter(r.env.Stderr))),
+		ardvane.WithLogger(slog.New(&noticeHandler{Handler: slog.NewTextHandler(logFile, nil), out: r.env.Stderr})),
+		ardvane.WithRetry(retryPolicy()),
+		ardvane.WithApprover(newTerminalApprover(r.env.Stdin, r.env.Stderr, r.env.Interactive)),
 		// Writes need approval too, not only destructive calls.
-		harnesscore.WithApprovalFor(tools.RiskWrite, tools.RiskDestructive),
-		harnesscore.WithMaxTurns(r.flags.maxTurns),
-		harnesscore.WithBudget(harnesscore.Budget{Tokens: r.flags.tokenBudget, WallTime: r.flags.timeBudget, ToolCalls: defaultToolBudget}),
+		ardvane.WithApprovalFor(tools.RiskWrite, tools.RiskDestructive),
+		ardvane.WithMaxTurns(r.flags.maxTurns),
+		ardvane.WithBudget(ardvane.Budget{Tokens: r.flags.tokenBudget, WallTime: r.flags.timeBudget, ToolCalls: defaultToolBudget}),
 	)
 	if err != nil {
 		return r.fail("%v", err)
@@ -215,13 +215,13 @@ func (r *runner) run(ctx context.Context) int {
 	case prev.ID != "":
 		verb = "following up on " + prev.ID + " in"
 	}
-	fmt.Fprintf(r.env.Stderr, "harnesscore (experimental): %s session %s with %s / %s\n", verb, id, choice.Provider, choice.Model)
+	fmt.Fprintf(r.env.Stderr, "ardvane (experimental): %s session %s with %s / %s\n", verb, id, choice.Provider, choice.Model)
 
-	var st harnesscore.State
+	var st ardvane.State
 	if resume {
 		st, err = engine.Resume(ctx, id, src)
 	} else {
-		spec := harnesscore.RunSpec{RunID: id, Model: choice.Model, System: r.systemPrompt(ctx, src), Tools: src}
+		spec := ardvane.RunSpec{RunID: id, Model: choice.Model, System: r.systemPrompt(ctx, src), Tools: src}
 		if messages != nil {
 			spec.Messages = messages
 		} else {
@@ -238,7 +238,7 @@ func (r *runner) pickSession(ctx context.Context) (session, error) {
 		dir := filepath.Join(r.proj.sessionsDir(), r.flags.resume)
 		m, err := readMeta(dir)
 		if err != nil {
-			return session{}, fmt.Errorf("no session %q in %s (see harnesscore sessions)", r.flags.resume, r.proj.root)
+			return session{}, fmt.Errorf("no session %q in %s (see ardvane sessions)", r.flags.resume, r.proj.root)
 		}
 		cp, err := r.store.Load(ctx, r.flags.resume)
 		if err != nil {
@@ -251,7 +251,7 @@ func (r *runner) pickSession(ctx context.Context) (session, error) {
 		return session{}, err
 	}
 	if len(list) == 0 {
-		return session{}, fmt.Errorf("no sessions in %s yet; start one with: harnesscore run \"task\"", r.proj.root)
+		return session{}, fmt.Errorf("no sessions in %s yet; start one with: ardvane run \"task\"", r.proj.root)
 	}
 	return list[0], nil
 }
@@ -260,7 +260,7 @@ func (r *runner) pickSession(ctx context.Context) (session, error) {
 // the top level, so it reads files that exist instead of guessing names.
 func (r *runner) systemPrompt(ctx context.Context, src tools.Source) string {
 	var b strings.Builder
-	b.WriteString("You are harnesscore, an assistant working on a project folder.\n" +
+	b.WriteString("You are ardvane, an assistant working on a project folder.\n" +
 		"Use the tools to read the project's files before answering questions about it, and don't guess what a file says " +
 		"or which files exist. Paths are relative to the project folder: \".\" is the folder itself. " +
 		"You can't change files or run commands. Answer clearly and concisely.")
@@ -275,36 +275,36 @@ func (r *runner) systemPrompt(ctx context.Context, src tools.Source) string {
 }
 
 // report prints the outcome and returns the exit code.
-func (r *runner) report(id string, st harnesscore.State, err error) int {
-	var re *harnesscore.RunError
+func (r *runner) report(id string, st ardvane.State, err error) int {
+	var re *ardvane.RunError
 	switch {
 	case err == nil:
 		fmt.Fprintln(r.env.Stdout, st.Output)
-		fmt.Fprintf(r.env.Stderr, "harnesscore: done in %d turns, %d tool calls, %d tokens. Follow up with: harnesscore run --continue \"...\"\n",
+		fmt.Fprintf(r.env.Stderr, "ardvane: done in %d turns, %d tool calls, %d tokens. Follow up with: ardvane run --continue \"...\"\n",
 			st.Turns, st.ToolCalls, st.Usage.InputTokens+st.Usage.OutputTokens+st.Usage.CacheReadTokens+st.Usage.CacheWriteTokens)
 		return exitOK
-	case errors.Is(err, harnesscore.ErrProviderUnavailable):
+	case errors.Is(err, ardvane.ErrProviderUnavailable):
 		detail := err.Error()
 		var le *llm.Error
 		if errors.As(err, &le) {
 			detail = le.Error()
 		}
-		fmt.Fprintf(r.env.Stderr, "harnesscore: the provider isn't available right now (%s). The session is saved; try again later with: harnesscore run --resume %s\n  %s\n",
+		fmt.Fprintf(r.env.Stderr, "ardvane: the provider isn't available right now (%s). The session is saved; try again later with: ardvane run --resume %s\n  %s\n",
 			llm.KindOf(err), id, detail)
 		return exitLater
-	case errors.Is(err, harnesscore.ErrSuspended):
-		fmt.Fprintf(r.env.Stderr, "harnesscore: session %s is waiting for an approval. Run it in an interactive terminal: harnesscore run --resume %s\n", id, id)
+	case errors.Is(err, ardvane.ErrSuspended):
+		fmt.Fprintf(r.env.Stderr, "ardvane: session %s is waiting for an approval. Run it in an interactive terminal: ardvane run --resume %s\n", id, id)
 		return exitSuspended
 	case errors.As(err, &re):
-		fmt.Fprintf(r.env.Stderr, "harnesscore: the run failed (%s): %s\n", re.Kind, re.Message)
+		fmt.Fprintf(r.env.Stderr, "ardvane: the run failed (%s): %s\n", re.Kind, re.Message)
 		return exitFailed
-	case st.Status == harnesscore.StatusCancelled:
-		fmt.Fprintf(r.env.Stderr, "\nharnesscore: stopped. Pick up where it left off with: harnesscore run --resume %s\n", id)
+	case st.Status == ardvane.StatusCancelled:
+		fmt.Fprintf(r.env.Stderr, "\nardvane: stopped. Pick up where it left off with: ardvane run --resume %s\n", id)
 		return exitCancelled
 	default:
 		// Not saved as failed (for example, a checkpoint couldn't be
 		// written): the run can be resumed.
-		fmt.Fprintf(r.env.Stderr, "harnesscore: the run stopped: %v\nTry again with: harnesscore run --resume %s\n", err, id)
+		fmt.Fprintf(r.env.Stderr, "ardvane: the run stopped: %v\nTry again with: ardvane run --resume %s\n", err, id)
 		return exitFailed
 	}
 }
@@ -318,7 +318,7 @@ type noticeHandler struct {
 }
 
 func (h *noticeHandler) Handle(ctx context.Context, rec slog.Record) error {
-	if rec.Message == "harnesscore: retrying model call" {
+	if rec.Message == "ardvane: retrying model call" {
 		var wait time.Duration
 		var kind string
 		rec.Attrs(func(a slog.Attr) bool {
@@ -354,11 +354,11 @@ type printer struct {
 
 func newPrinter(out io.Writer) *printer { return &printer{out: out} }
 
-func (p *printer) Publish(e harnesscore.Event) {
+func (p *printer) Publish(e ardvane.Event) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	switch e.Type {
-	case harnesscore.EventToolCall:
+	case ardvane.EventToolCall:
 		line := "  > " + e.Tool.Name
 		switch {
 		case e.Tool.InDoubt:
@@ -369,14 +369,14 @@ func (p *printer) Publish(e harnesscore.Event) {
 			line += " (error)"
 		}
 		fmt.Fprintln(p.out, line)
-	case harnesscore.EventLLMCall:
+	case ardvane.EventLLMCall:
 		// A failed call ends the run, and report says why.
 		if e.LLM.Error == "" && e.LLM.Attempts > 1 {
 			fmt.Fprintf(p.out, "  (model call needed %d attempts)\n", e.LLM.Attempts)
 		}
-	case harnesscore.EventStuckWarning:
+	case ardvane.EventStuckWarning:
 		fmt.Fprintf(p.out, "  ! the model repeated the same calls %d times; it has been told to change course\n", e.Stuck.Repeats)
-	case harnesscore.EventStageStarted:
+	case ardvane.EventStageStarted:
 		fmt.Fprintf(p.out, "  [%s]\n", e.Stage)
 	}
 }

@@ -5,7 +5,7 @@ Versioned JSON Schemas for everything that crosses a process or version boundary
 ## Conventions
 
 - JSON Schema **draft 2020-12**. One schema per file: `schema/<name>.v<major>.json`, e.g. `event.v1.json`.
-- `$id` is `https://github.com/harnesscore/harnesscore/schema/<name>.v<major>.json` (an identifier; it does not have to resolve).
+- `$id` is `https://github.com/ardvane/ardvane/schema/<name>.v<major>.json` (an identifier; it does not have to resolve).
 - Every document carries a `schema_version` field.
 - **Additive changes only** within a major version (new optional fields). Removing or renaming a field, or changing its meaning, means a new major version and a migration note in `CHANGELOG.md`.
 - Readers must ignore unknown fields; writers must never emit fields that aren't in the schema.

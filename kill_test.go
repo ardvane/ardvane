@@ -1,6 +1,6 @@
 //go:build unix
 
-package harnesscore_test
+package ardvane_test
 
 // Kill mid-run, resume, repeat: the harness runs in a child process (this
 // test binary, re-run with an environment variable) on a filestore. The
@@ -23,16 +23,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/harnesscore/harnesscore"
-	"github.com/harnesscore/harnesscore/internal/livetest"
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/store/filestore"
-	"github.com/harnesscore/harnesscore/tools"
+	"github.com/ardvane/ardvane"
+	"github.com/ardvane/ardvane/internal/livetest"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/store/filestore"
+	"github.com/ardvane/ardvane/tools"
 )
 
 const (
-	killChildEnv = "HARNESSCORE_KILL_TEST_DIR"
-	killLiveEnv  = "HARNESSCORE_KILL_LIVE"
+	killChildEnv = "ARDVANE_KILL_TEST_DIR"
+	killLiveEnv  = "ARDVANE_KILL_LIVE"
 	killRunID    = "run-kill"
 	killTurns    = 6
 )
@@ -58,7 +58,7 @@ func TestKillMidRunResumesWithoutRepeatingWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := cp.State
-	if st.Status != harnesscore.StatusCompleted || st.Output != "all done" {
+	if st.Status != ardvane.StatusCompleted || st.Output != "all done" {
 		t.Fatalf("status %s, output %q, error %+v", st.Status, st.Output, st.Error)
 	}
 
@@ -256,7 +256,7 @@ func runKillChild(t *testing.T, dir string) {
 	})
 	var model llm.Client = client
 	modelName, input := "m", "charge six times"
-	opts := []harnesscore.Option{harnesscore.WithLogger(quietLogger())}
+	opts := []ardvane.Option{ardvane.WithLogger(quietLogger())}
 	if os.Getenv(killLiveEnv) != "" {
 		// The live test: a real model decides what to call.
 		model, modelName, _ = livetest.Model(t)
@@ -264,21 +264,21 @@ func runKillChild(t *testing.T, dir string) {
 		input = "Charge the customer three times, with amounts 10, 20 and 30: one call to the charge tool per amount, " +
 			"passing the amount as n. When all three are done, reply with exactly: all done"
 	}
-	e, err := harnesscore.New(model, store, opts...)
+	e, err := ardvane.New(model, store, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	st, err := e.Resume(ctx, killRunID, src)
-	if errors.Is(err, harnesscore.ErrNotFound) {
-		st, err = e.Run(ctx, harnesscore.RunSpec{RunID: killRunID, Model: modelName, Input: input, Tools: src, MaxTurns: 20,
+	if errors.Is(err, ardvane.ErrNotFound) {
+		st, err = e.Run(ctx, ardvane.RunSpec{RunID: killRunID, Model: modelName, Input: input, Tools: src, MaxTurns: 20,
 			System: "Use the tools to do what the user asks. Call one tool at a time. If a tool's outcome is unknown, do not call it again; say so in your reply."})
 	}
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if st.Status != harnesscore.StatusCompleted {
+	if st.Status != ardvane.StatusCompleted {
 		t.Fatalf("status %s", st.Status)
 	}
 }
@@ -315,7 +315,7 @@ func checkJournalIsClean(t *testing.T, path string) {
 	n := 0
 	for sc.Scan() {
 		n++
-		var e harnesscore.Entry
+		var e ardvane.Entry
 		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
 			t.Errorf("journal line %d is damaged: %v", n, err)
 		}

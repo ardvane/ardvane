@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/harnesscore/harnesscore"
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/llm/auto"
-	"github.com/harnesscore/harnesscore/store/filestore"
-	"github.com/harnesscore/harnesscore/tools"
+	"github.com/ardvane/ardvane"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/llm/auto"
+	"github.com/ardvane/ardvane/store/filestore"
+	"github.com/ardvane/ardvane/tools"
 )
 
 // fakeModel is an OpenAI-compatible provider with a scripted model: it
@@ -201,7 +201,7 @@ func (h *harness) run(ctx context.Context, args ...string) (int, string, string)
 
 func sessionDirs(t *testing.T, dir string) []string {
 	t.Helper()
-	entries, _ := os.ReadDir(filepath.Join(dir, ".harnesscore", "sessions"))
+	entries, _ := os.ReadDir(filepath.Join(dir, ".ardvane", "sessions"))
 	var out []string
 	for _, e := range entries {
 		if e.IsDir() {
@@ -242,7 +242,7 @@ func TestRunStartsASession(t *testing.T) {
 	if len(ids) != 1 {
 		t.Fatalf("sessions %v", ids)
 	}
-	sdir := filepath.Join(h.dir, ".harnesscore", "sessions", ids[0])
+	sdir := filepath.Join(h.dir, ".ardvane", "sessions", ids[0])
 	m, err := readMeta(sdir)
 	if err != nil || m.Title != "What is this project?" || m.Provider != "openai" || m.Model != "fake-chat" || m.Parent != "" {
 		t.Errorf("meta %+v, %v", m, err)
@@ -252,11 +252,11 @@ func TestRunStartsASession(t *testing.T) {
 			t.Errorf("%s: %v", f, err)
 		}
 	}
-	ignore, _ := os.ReadFile(filepath.Join(h.dir, ".harnesscore", ".gitignore"))
+	ignore, _ := os.ReadFile(filepath.Join(h.dir, ".ardvane", ".gitignore"))
 	if !strings.Contains(string(ignore), "sessions/") {
 		t.Errorf(".gitignore %q", ignore)
 	}
-	if st, _ := os.Stat(filepath.Join(h.dir, ".harnesscore", "sessions")); st.Mode().Perm()&^0o700 != 0 {
+	if st, _ := os.Stat(filepath.Join(h.dir, ".ardvane", "sessions")); st.Mode().Perm()&^0o700 != 0 {
 		t.Errorf("sessions folder mode %v", st.Mode().Perm())
 	}
 }
@@ -267,8 +267,8 @@ func TestSessionsLists(t *testing.T) {
 	if code != exitOK || !strings.Contains(out, "No sessions") {
 		t.Fatalf("exit %d: %s", code, out)
 	}
-	if _, err := os.Stat(filepath.Join(h.dir, ".harnesscore")); err == nil {
-		t.Error("listing created the .harnesscore folder")
+	if _, err := os.Stat(filepath.Join(h.dir, ".ardvane")); err == nil {
+		t.Error("listing created the .ardvane folder")
 	}
 	h.run(context.Background(), "run", "first task")
 	code, out, _ = h.run(context.Background(), "sessions", "ls")
@@ -298,7 +298,7 @@ func TestContinueFollowsUpOnAFinishedSession(t *testing.T) {
 			second = id
 		}
 	}
-	m, _ := readMeta(filepath.Join(h.dir, ".harnesscore", "sessions", second))
+	m, _ := readMeta(filepath.Join(h.dir, ".ardvane", "sessions", second))
 	if m.Parent != first {
 		t.Errorf("parent %q, want %q", m.Parent, first)
 	}
@@ -328,7 +328,7 @@ func TestCtrlCThenContinueResumes(t *testing.T) {
 		cancel()
 	}()
 	code, _, errOut := h.run(ctx, "run", "first task")
-	if code != exitCancelled || !strings.Contains(errOut, "stopped. Pick up where it left off with: harnesscore run --resume") {
+	if code != exitCancelled || !strings.Contains(errOut, "stopped. Pick up where it left off with: ardvane run --resume") {
 		t.Fatalf("exit %d\n%s", code, errOut)
 	}
 	if strings.Contains(errOut, "model call") {
@@ -386,7 +386,7 @@ func TestASessionRunsInOneTerminalAtATime(t *testing.T) {
 	}()
 	h.run(ctx, "run", "first task")
 	id := sessionDirs(t, h.dir)[0]
-	store, _ := filestore.New(filepath.Join(h.dir, ".harnesscore", "sessions"))
+	store, _ := filestore.New(filepath.Join(h.dir, ".ardvane", "sessions"))
 	release, err := store.Lock(id) // another terminal holds it
 	if err != nil {
 		t.Fatal(err)
@@ -468,7 +468,7 @@ func TestAnUnavailableProviderLeavesTheSessionResumable(t *testing.T) {
 	h.model.rateLimited, h.model.retryAfter = 1, "600"
 	code, out, errOut := h.run(context.Background(), "run", "task")
 	if code != exitLater || out != "" || !strings.Contains(errOut, "isn't available right now (rate_limit)") ||
-		!strings.Contains(errOut, "try again later with: harnesscore run --resume") || !strings.Contains(errOut, "injected rate limit") {
+		!strings.Contains(errOut, "try again later with: ardvane run --resume") || !strings.Contains(errOut, "injected rate limit") {
 		t.Fatalf("exit %d\n%s%s", code, out, errOut)
 	}
 	id := sessionDirs(t, h.dir)[0]
@@ -503,7 +503,7 @@ func TestUsage(t *testing.T) {
 		{[]string{"run", "--bogus"}, exitUsage, "flag provided but not defined"},
 		{[]string{"run", "-h"}, exitOK, "-token-budget"},
 		{[]string{"help"}, exitOK, "Usage:"},
-		{[]string{"version"}, exitOK, "harnesscore test"},
+		{[]string{"version"}, exitOK, "ardvane test"},
 	} {
 		code, out, errOut := h.run(context.Background(), c.args...)
 		if code != c.code || !strings.Contains(out+errOut, c.want) {
@@ -525,9 +525,9 @@ func TestFindProject(t *testing.T) {
 	other := filepath.Join(home, "elsewhere")
 	os.MkdirAll(other, 0o755)
 	if p, _ := findProject(other, home); p.root != other {
-		t.Errorf("without .harnesscore the start folder is the project; got %s", p.root)
+		t.Errorf("without .ardvane the start folder is the project; got %s", p.root)
 	}
-	// A stray ~/.harnesscore doesn't capture folders below home.
+	// A stray ~/.ardvane doesn't capture folders below home.
 	os.MkdirAll(filepath.Join(home, dirName), 0o700)
 	if p, _ := findProject(other, home); p.root != other {
 		t.Errorf("walked up into home: %s", p.root)
@@ -547,7 +547,7 @@ func TestInstructionsAreCapped(t *testing.T) {
 	if got := p.instructions(); len(got) > maxInstructions+100 || !strings.Contains(got, "cut off") {
 		t.Errorf("%d bytes", len(got))
 	}
-	// .harnesscore/AGENTS.md wins.
+	// .ardvane/AGENTS.md wins.
 	write(t, dir, filepath.Join(dirName, "AGENTS.md"), "harness-specific")
 	if got := p.instructions(); got != "harness-specific" {
 		t.Errorf("%q", got)
@@ -555,16 +555,16 @@ func TestInstructionsAreCapped(t *testing.T) {
 }
 
 func TestTerminalApprover(t *testing.T) {
-	req := harnesscore.ApprovalRequest{Call: llm.ToolCall{Name: "send_email", Arguments: json.RawMessage(`{"to":"a@example.com"}`)}, Risk: "write"}
+	req := ardvane.ApprovalRequest{Call: llm.ToolCall{Name: "send_email", Arguments: json.RawMessage(`{"to":"a@example.com"}`)}, Risk: "write"}
 	ctx := context.Background()
 
 	var out bytes.Buffer
 	d, err := newTerminalApprover(strings.NewReader("y\n"), &out, false).Approve(ctx, req)
-	if err != nil || d.Verdict != harnesscore.VerdictReject || !strings.Contains(d.Reason, "interactive") || out.Len() != 0 {
+	if err != nil || d.Verdict != ardvane.VerdictReject || !strings.Contains(d.Reason, "interactive") || out.Len() != 0 {
 		t.Errorf("not interactive: %+v %v %q", d, err, out.String())
 	}
 
-	for input, want := range map[string]harnesscore.Verdict{"y\n": harnesscore.VerdictApprove, "YES\n": harnesscore.VerdictApprove, "n\n": harnesscore.VerdictReject, "\n": harnesscore.VerdictReject, "": harnesscore.VerdictReject} {
+	for input, want := range map[string]ardvane.Verdict{"y\n": ardvane.VerdictApprove, "YES\n": ardvane.VerdictApprove, "n\n": ardvane.VerdictReject, "\n": ardvane.VerdictReject, "": ardvane.VerdictReject} {
 		out.Reset()
 		d, err := newTerminalApprover(strings.NewReader(input), &out, true).Approve(ctx, req)
 		if err != nil || d.Verdict != want {
@@ -579,7 +579,7 @@ func TestTerminalApprover(t *testing.T) {
 	a := newTerminalApprover(strings.NewReader("y\nn\n"), io.Discard, true)
 	d1, _ := a.Approve(ctx, req)
 	d2, _ := a.Approve(ctx, req)
-	if d1.Verdict != harnesscore.VerdictApprove || d2.Verdict != harnesscore.VerdictReject {
+	if d1.Verdict != ardvane.VerdictApprove || d2.Verdict != ardvane.VerdictReject {
 		t.Errorf("%s then %s", d1.Verdict, d2.Verdict)
 	}
 

@@ -5,7 +5,7 @@
 // the tool ran and a resume in a new engine. The tool must run exactly once.
 //
 //	go test -tags=live -v -run Live .
-package harnesscore_test
+package ardvane_test
 
 import (
 	"context"
@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/harnesscore/harnesscore"
-	"github.com/harnesscore/harnesscore/internal/livetest"
-	"github.com/harnesscore/harnesscore/store/memstore"
-	"github.com/harnesscore/harnesscore/tools"
+	"github.com/ardvane/ardvane"
+	"github.com/ardvane/ardvane/internal/livetest"
+	"github.com/ardvane/ardvane/store/memstore"
+	"github.com/ardvane/ardvane/tools"
 )
 
 func TestLiveEngineCrashAndResume(t *testing.T) {
@@ -47,19 +47,19 @@ func TestLiveEngineCrashAndResume(t *testing.T) {
 	rec := &recorder{}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	spec := harnesscore.RunSpec{
+	spec := ardvane.RunSpec{
 		Model: model, MaxTurns: 6,
 		System: "Use the get_weather tool to answer weather questions. Never guess.",
 		Input:  "What is the weather in Lahore today?",
 		Tools:  src,
 	}
-	first, err := harnesscore.New(client, store, append(livetest.Options(), harnesscore.WithEvents(rec))...)
+	first, err := ardvane.New(client, store, append(livetest.Options(), ardvane.WithEvents(rec))...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	st, err := first.Run(ctx, spec)
 	t.Logf("first run: status=%s turns=%d err=%v", st.Status, st.Turns, err)
-	if st.Status == harnesscore.StatusCompleted {
+	if st.Status == ardvane.StatusCompleted {
 		t.Skipf("the model answered without calling the tool: %q", st.Output)
 	}
 	if err == nil || !strings.Contains(err.Error(), "simulated crash") || runs.Load() != 1 {
@@ -67,7 +67,7 @@ func TestLiveEngineCrashAndResume(t *testing.T) {
 	}
 
 	store.failAt = 0
-	second, err := harnesscore.New(client, store, append(livetest.Options(), harnesscore.WithEvents(rec))...)
+	second, err := ardvane.New(client, store, append(livetest.Options(), ardvane.WithEvents(rec))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,25 +113,25 @@ func TestLiveApprovalAndInDoubtRefund(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	approver := harnesscore.ApproverFunc(func(_ context.Context, req harnesscore.ApprovalRequest) (harnesscore.Decision, error) {
+	approver := ardvane.ApproverFunc(func(_ context.Context, req ardvane.ApprovalRequest) (ardvane.Decision, error) {
 		asked.Add(1)
 		t.Logf("approval asked: %s %s (risk %s, key %s) -> approve", req.Call.Name, req.Call.Arguments, req.Risk, req.IdempotencyKey)
-		return harnesscore.Decision{Verdict: harnesscore.VerdictApprove, By: "live-test"}, nil
+		return ardvane.Decision{Verdict: ardvane.VerdictApprove, By: "live-test"}, nil
 	})
 
 	store := &crashDuringCall{Store: memstore.New()}
 	rec := &recorder{}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	spec := harnesscore.RunSpec{
+	spec := ardvane.RunSpec{
 		Model: model, MaxTurns: 6,
 		System: "You handle refunds with the refund_latest_order tool. Always call it when asked for a refund.",
 		Input:  "Please refund my latest order.",
 		Tools:  src,
 	}
-	first, _ := harnesscore.New(client, store, append(livetest.Options(), harnesscore.WithApprover(approver), harnesscore.WithEvents(rec))...)
+	first, _ := ardvane.New(client, store, append(livetest.Options(), ardvane.WithApprover(approver), ardvane.WithEvents(rec))...)
 	st, err := first.Run(ctx, spec)
-	if st.Status == harnesscore.StatusCompleted {
+	if st.Status == ardvane.StatusCompleted {
 		t.Skipf("the model answered without calling the tool: %q", st.Output)
 	}
 	if refunds.Load() != 1 || asked.Load() != 1 {
@@ -139,7 +139,7 @@ func TestLiveApprovalAndInDoubtRefund(t *testing.T) {
 	}
 	t.Logf("first run stopped as if the process died during the refund: %v", err)
 
-	second, _ := harnesscore.New(client, store, append(livetest.Options(), harnesscore.WithApprover(approver), harnesscore.WithEvents(rec))...)
+	second, _ := ardvane.New(client, store, append(livetest.Options(), ardvane.WithApprover(approver), ardvane.WithEvents(rec))...)
 	st, err = second.Resume(ctx, st.RunID, src)
 	if err != nil {
 		t.Fatalf("resume: %v", err)
@@ -181,7 +181,7 @@ func TestLiveStagesAndBudgets(t *testing.T) {
 		t.Fatal(err)
 	}
 	var checks atomic.Int32
-	v := harnesscore.ValidatorFunc(func(_ context.Context, req harnesscore.ValidationRequest) (harnesscore.Validation, error) {
+	v := ardvane.ValidatorFunc(func(_ context.Context, req ardvane.ValidationRequest) (ardvane.Validation, error) {
 		checks.Add(1)
 		t.Logf("validating (fixes %d): %q", req.Fixes, req.Output)
 		// Grounded: the answer must come from a lookup, and the feedback
@@ -193,31 +193,31 @@ func TestLiveStagesAndBudgets(t *testing.T) {
 			}
 		}
 		if !looked {
-			return harnesscore.Validation{Feedback: "you have not looked up the order; call the get_order_status tool, then answer from its result"}, nil
+			return ardvane.Validation{Feedback: "you have not looked up the order; call the get_order_status tool, then answer from its result"}, nil
 		}
 		if !mentionsArrival(req.Output) {
-			return harnesscore.Validation{Feedback: "the answer must give the arrival date from the order status"}, nil
+			return ardvane.Validation{Feedback: "the answer must give the arrival date from the order status"}, nil
 		}
-		return harnesscore.Validation{OK: true}, nil
+		return ardvane.Validation{OK: true}, nil
 	})
 	rec := &recorder{}
-	e, err := harnesscore.New(client, memstore.New(), append(livetest.Options(), harnesscore.WithEvents(rec), harnesscore.WithValidator(v))...)
+	e, err := ardvane.New(client, memstore.New(), append(livetest.Options(), ardvane.WithEvents(rec), ardvane.WithValidator(v))...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	st, err := e.Run(ctx, harnesscore.RunSpec{
+	st, err := e.Run(ctx, ardvane.RunSpec{
 		Model: model, MaxTurns: 16,
 		System:       "You are a support assistant. Use the get_order_status tool; never guess.",
 		Input:        "When will my order arrive?",
 		Tools:        src,
-		PlanPrompt:   harnesscore.DefaultPlanPrompt,
+		PlanPrompt:   ardvane.DefaultPlanPrompt,
 		ReportPrompt: "Now reply to the customer in one or two friendly sentences, giving the arrival date.",
-		Budget:       harnesscore.Budget{Tokens: 50_000, WallTime: 3 * time.Minute, ToolCalls: 10},
+		Budget:       ardvane.Budget{Tokens: 50_000, WallTime: 3 * time.Minute, ToolCalls: 10},
 	})
-	var stages []harnesscore.Stage
-	for _, ev := range rec.of(harnesscore.EventStageStarted) {
+	var stages []ardvane.Stage
+	for _, ev := range rec.of(ardvane.EventStageStarted) {
 		stages = append(stages, ev.Stage)
 	}
 	t.Logf("status=%s turns=%d tool_calls=%d fixes=%d active=%dms stages=%v tokens=%d", st.Status, st.Turns, st.ToolCalls, st.Fixes, st.ActiveMS, stages, st.Usage.InputTokens+st.Usage.OutputTokens)
@@ -226,23 +226,23 @@ func TestLiveStagesAndBudgets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run failed: %v", err)
 	}
-	if lookups.Load() == 0 || checks.Load() == 0 || !mentionsArrival(st.Output) || st.Stage != harnesscore.StageReport {
+	if lookups.Load() == 0 || checks.Load() == 0 || !mentionsArrival(st.Output) || st.Stage != ardvane.StageReport {
 		t.Errorf("lookups %d, checks %d, stage %s", lookups.Load(), checks.Load(), st.Stage)
 	}
 
 	// A budget smaller than any real call (10 tokens) stops the run after
 	// its first call. (Gemini's first call here takes only ~40 tokens, so
 	// a looser budget lets a second call through, as designed.)
-	st, err = e.Run(ctx, harnesscore.RunSpec{
+	st, err = e.Run(ctx, ardvane.RunSpec{
 		Model: model, Input: "When will my order arrive?", Tools: src,
-		Budget: harnesscore.Budget{Tokens: 10},
+		Budget: ardvane.Budget{Tokens: 10},
 	})
 	t.Logf("budget run: status=%s turns=%d usage=%+v err=%v", st.Status, st.Turns, st.Usage, err)
-	var re *harnesscore.RunError
-	if st.Status == harnesscore.StatusCompleted && st.Turns == 1 {
+	var re *ardvane.RunError
+	if st.Status == ardvane.StatusCompleted && st.Turns == 1 {
 		t.Skip("the model answered without a tool call, so there was no second call to stop")
 	}
-	if !errors.As(err, &re) || re.Kind != harnesscore.FailBudget || st.Turns != 1 {
+	if !errors.As(err, &re) || re.Kind != ardvane.FailBudget || st.Turns != 1 {
 		t.Errorf("want a budget failure after one turn, got %v (turns %d)", err, st.Turns)
 	}
 }

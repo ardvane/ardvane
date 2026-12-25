@@ -1,4 +1,4 @@
-// Package llm defines harnesscore's provider-neutral model interface: the
+// Package llm defines ardvane's provider-neutral model interface: the
 // message, request and response types every provider adapter translates to and
 // from, the Client interface, and typed errors.
 //

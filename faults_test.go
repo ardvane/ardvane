@@ -1,4 +1,4 @@
-package harnesscore_test
+package ardvane_test
 
 // Fault injection: the real OpenAI-compatible adapter against a fake
 // provider that misbehaves on purpose (rate limits, server errors, stalls,
@@ -19,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/harnesscore/harnesscore"
-	"github.com/harnesscore/harnesscore/llm"
-	"github.com/harnesscore/harnesscore/llm/openaicompat"
-	"github.com/harnesscore/harnesscore/store/memstore"
+	"github.com/ardvane/ardvane"
+	"github.com/ardvane/ardvane/llm"
+	"github.com/ardvane/ardvane/llm/openaicompat"
+	"github.com/ardvane/ardvane/store/memstore"
 )
 
 // fakeProvider answers each request with the next step.
@@ -132,15 +132,15 @@ func garbage(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte(`{oops`))
 }
 
-func faultEngine(t *testing.T, client llm.Client, opts ...harnesscore.Option) (*harnesscore.Engine, *recorder) {
+func faultEngine(t *testing.T, client llm.Client, opts ...ardvane.Option) (*ardvane.Engine, *recorder) {
 	t.Helper()
 	rec := &recorder{}
-	return newEngine(t, client, memstore.New(), append([]harnesscore.Option{harnesscore.WithEvents(rec)}, opts...)...), rec
+	return newEngine(t, client, memstore.New(), append([]ardvane.Option{ardvane.WithEvents(rec)}, opts...)...), rec
 }
 
 func attempts(rec *recorder) []int {
 	var out []int
-	for _, ev := range rec.of(harnesscore.EventLLMCall) {
+	for _, ev := range rec.of(ardvane.EventLLMCall) {
 		out = append(out, ev.LLM.Attempts)
 	}
 	return out
@@ -148,11 +148,11 @@ func attempts(rec *recorder) []int {
 
 func TestFaultRateLimitHonoursRetryAfter(t *testing.T) {
 	p, client := newFakeProvider(t, replyStatus(429, "Retry-After", "1"), replyText("ok"))
-	e, rec := faultEngine(t, client, harnesscore.WithRetry(harnesscore.RetryPolicy{
+	e, rec := faultEngine(t, client, ardvane.WithRetry(ardvane.RetryPolicy{
 		MaxAttempts: 3, Budget: 10, BaseDelay: time.Millisecond, MaxDelay: 3 * time.Second,
 	}))
 	start := time.Now()
-	st, err := e.Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x"})
+	st, err := e.Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x"})
 	if err != nil || st.Output != "ok" {
 		t.Fatalf("%v, %q", err, st.Output)
 	}
@@ -168,12 +168,12 @@ func TestFaultRetryAfterLongerThanMaxDelayStopsAtOnce(t *testing.T) {
 	p, client := newFakeProvider(t, replyStatus(429, "Retry-After", "120"), replyText("ok"))
 	e, _ := faultEngine(t, client) // fastRetry: MaxDelay 5ms
 	start := time.Now()
-	st, err := e.Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x"})
-	if !errors.Is(err, harnesscore.ErrProviderUnavailable) || llm.KindOf(err) != llm.ErrRateLimit || len(p.requests()) != 1 || time.Since(start) > 2*time.Second {
+	st, err := e.Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x"})
+	if !errors.Is(err, ardvane.ErrProviderUnavailable) || llm.KindOf(err) != llm.ErrRateLimit || len(p.requests()) != 1 || time.Since(start) > 2*time.Second {
 		t.Errorf("%v, requests %d, took %s", err, len(p.requests()), time.Since(start))
 	}
 	// The run waits, saved, until the provider is back.
-	if st.Status != harnesscore.StatusRunning {
+	if st.Status != ardvane.StatusRunning {
 		t.Errorf("status %s", st.Status)
 	}
 	if st, err := e.Resume(context.Background(), st.RunID, nil); err != nil || st.Output != "ok" {
@@ -184,7 +184,7 @@ func TestFaultRetryAfterLongerThanMaxDelayStopsAtOnce(t *testing.T) {
 func TestFaultServerErrorsAreRetried(t *testing.T) {
 	_, client := newFakeProvider(t, replyStatus(503), replyStatus(500), replyText("ok"))
 	e, rec := faultEngine(t, client)
-	st, err := e.Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x"})
+	st, err := e.Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x"})
 	if err != nil || st.Output != "ok" || fmt.Sprint(attempts(rec)) != "[3]" {
 		t.Fatalf("%v, %q, attempts %v", err, st.Output, attempts(rec))
 	}
@@ -193,11 +193,11 @@ func TestFaultServerErrorsAreRetried(t *testing.T) {
 func TestFaultServerErrorsLeaveTheRunResumable(t *testing.T) {
 	p, client := newFakeProvider(t, replyStatus(500), replyStatus(502), replyStatus(500), replyText("ok"))
 	e, rec := faultEngine(t, client)
-	st, err := e.Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x"})
-	if !errors.Is(err, harnesscore.ErrProviderUnavailable) || llm.KindOf(err) != llm.ErrServer || len(p.requests()) != 3 || fmt.Sprint(attempts(rec)) != "[3]" {
+	st, err := e.Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x"})
+	if !errors.Is(err, ardvane.ErrProviderUnavailable) || llm.KindOf(err) != llm.ErrServer || len(p.requests()) != 3 || fmt.Sprint(attempts(rec)) != "[3]" {
 		t.Errorf("%v, requests %d, attempts %v", err, len(p.requests()), attempts(rec))
 	}
-	if st.Error != nil || st.Status != harnesscore.StatusRunning {
+	if st.Error != nil || st.Status != ardvane.StatusRunning {
 		t.Errorf("status %s, error %+v: a server outage must not end the run", st.Status, st.Error)
 	}
 	if st, err := e.Resume(context.Background(), st.RunID, nil); err != nil || st.Output != "ok" {
@@ -207,9 +207,9 @@ func TestFaultServerErrorsLeaveTheRunResumable(t *testing.T) {
 
 func TestFaultStalledProviderIsCutOffAndRetried(t *testing.T) {
 	_, client := newFakeProvider(t, stall, replyText("ok"))
-	e, rec := faultEngine(t, client, harnesscore.WithModelTimeout(150*time.Millisecond))
+	e, rec := faultEngine(t, client, ardvane.WithModelTimeout(150*time.Millisecond))
 	start := time.Now()
-	st, err := e.Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x"})
+	st, err := e.Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x"})
 	if err != nil || st.Output != "ok" || fmt.Sprint(attempts(rec)) != "[2]" {
 		t.Fatalf("%v, %q, attempts %v", err, st.Output, attempts(rec))
 	}
@@ -220,9 +220,9 @@ func TestFaultStalledProviderIsCutOffAndRetried(t *testing.T) {
 
 func TestFaultProviderThatNeverAnswersStopsResumably(t *testing.T) {
 	_, client := newFakeProvider(t, stall, stall, stall)
-	e, _ := faultEngine(t, client, harnesscore.WithModelTimeout(50*time.Millisecond))
-	st, err := e.Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x"})
-	if !errors.Is(err, harnesscore.ErrProviderUnavailable) || llm.KindOf(err) != llm.ErrTimeout || st.Status != harnesscore.StatusRunning {
+	e, _ := faultEngine(t, client, ardvane.WithModelTimeout(50*time.Millisecond))
+	st, err := e.Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x"})
+	if !errors.Is(err, ardvane.ErrProviderUnavailable) || llm.KindOf(err) != llm.ErrTimeout || st.Status != ardvane.StatusRunning {
 		t.Errorf("%v, status %s", err, st.Status)
 	}
 }
@@ -239,12 +239,12 @@ func TestModelTimeoutAppliesToAnyClient(t *testing.T) {
 		}
 		return llm.Response{Message: llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{llm.TextPart("ok")}}, StopReason: llm.StopEndTurn}, nil
 	})
-	e, _ := faultEngine(t, client, harnesscore.WithModelTimeout(20*time.Millisecond))
-	st, err := e.Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x"})
+	e, _ := faultEngine(t, client, ardvane.WithModelTimeout(20*time.Millisecond))
+	st, err := e.Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x"})
 	if err != nil || st.Output != "ok" || calls != 2 {
 		t.Fatalf("%v, %q, calls %d", err, st.Output, calls)
 	}
-	if _, err := harnesscore.New(client, memstore.New(), harnesscore.WithModelTimeout(0)); err == nil {
+	if _, err := ardvane.New(client, memstore.New(), ardvane.WithModelTimeout(0)); err == nil {
 		t.Error("a zero model timeout was accepted")
 	}
 }
@@ -258,7 +258,7 @@ func (f clientFunc) Chat(ctx context.Context, req llm.Request) (llm.Response, er
 func TestFaultDroppedConnectionIsRetried(t *testing.T) {
 	_, client := newFakeProvider(t, dropConnection, replyText("ok"))
 	e, rec := faultEngine(t, client)
-	st, err := e.Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x"})
+	st, err := e.Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x"})
 	if err != nil || st.Output != "ok" || fmt.Sprint(attempts(rec)) != "[2]" {
 		t.Fatalf("%v, %q, attempts %v", err, st.Output, attempts(rec))
 	}
@@ -267,7 +267,7 @@ func TestFaultDroppedConnectionIsRetried(t *testing.T) {
 func TestFaultGarbageReplyIsRetried(t *testing.T) {
 	_, client := newFakeProvider(t, garbage, replyText("ok"))
 	e, rec := faultEngine(t, client)
-	st, err := e.Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x"})
+	st, err := e.Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x"})
 	if err != nil || st.Output != "ok" || fmt.Sprint(attempts(rec)) != "[2]" {
 		t.Fatalf("%v, %q, attempts %v", err, st.Output, attempts(rec))
 	}
@@ -281,7 +281,7 @@ func TestFaultToolCallWithoutANameIsRetried(t *testing.T) {
 		replyText("shipped"),
 	)
 	e, rec := faultEngine(t, client)
-	st, err := e.Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x", Tools: ct.src})
+	st, err := e.Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x", Tools: ct.src})
 	if err != nil || st.Output != "shipped" || ct.gets.Load() != 1 {
 		t.Fatalf("%v, %q, gets %d", err, st.Output, ct.gets.Load())
 	}
@@ -297,7 +297,7 @@ func TestFaultBrokenToolArgumentsAreReportedNotRun(t *testing.T) {
 		replyText("I could not charge the card."),
 	)
 	e, _ := faultEngine(t, client)
-	st, err := e.Run(context.Background(), harnesscore.RunSpec{Model: "m", Input: "x", Tools: ct.src})
+	st, err := e.Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x", Tools: ct.src})
 	if err != nil || st.Output == "" {
 		t.Fatalf("%v, %q", err, st.Output)
 	}
@@ -316,8 +316,8 @@ func TestFaultCancelDuringAStallLeavesTheRunResumable(t *testing.T) {
 	e := newEngine(t, client, store)
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	st, err := e.Run(ctx, harnesscore.RunSpec{Model: "m", Input: "x"})
-	if !errors.Is(err, context.DeadlineExceeded) || st.Status != harnesscore.StatusCancelled {
+	st, err := e.Run(ctx, ardvane.RunSpec{Model: "m", Input: "x"})
+	if !errors.Is(err, context.DeadlineExceeded) || st.Status != ardvane.StatusCancelled {
 		t.Fatalf("%v, %s", err, st.Status)
 	}
 	st, err = e.Resume(context.Background(), st.RunID, nil)

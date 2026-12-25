@@ -1,6 +1,6 @@
-// Package cli is the harnesscore command (experimental): run an agent on
+// Package cli is the ardvane command (experimental): run an agent on
 // the project in the working directory, with sessions kept in
-// .harnesscore/sessions so a run can be continued or resumed.
+// .ardvane/sessions so a run can be continued or resumed.
 package cli
 
 import (
@@ -14,9 +14,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/harnesscore/harnesscore/llm/auto"
-	"github.com/harnesscore/harnesscore/store/filestore"
-	"github.com/harnesscore/harnesscore/tools"
+	"github.com/ardvane/ardvane/llm/auto"
+	"github.com/ardvane/ardvane/store/filestore"
+	"github.com/ardvane/ardvane/tools"
 )
 
 // Exit codes.
@@ -41,31 +41,31 @@ type Env struct {
 	Now            func() time.Time
 	// Auto adds options for picking the provider (tests point it at fakes).
 	Auto []auto.Option
-	// Version is printed by "harnesscore version".
+	// Version is printed by "ardvane version".
 	Version string
 	// Tools are offered alongside the file tools (tests use it; later, MCP
 	// servers from the project's config).
 	Tools tools.Source
 }
 
-const usage = `harnesscore (experimental): an agent for the project in this folder
+const usage = `ardvane (experimental): an agent for the project in this folder
 
 Usage:
-  harnesscore run [flags] "task"     start a session
-  harnesscore run --continue         resume the latest session if it was interrupted
-  harnesscore run --continue "task"  follow up on the latest finished session
-  harnesscore run --resume ID [...]  the same, for a given session
-  harnesscore sessions               list this project's sessions
-  harnesscore version
+  ardvane run [flags] "task"     start a session
+  ardvane run --continue         resume the latest session if it was interrupted
+  ardvane run --continue "task"  follow up on the latest finished session
+  ardvane run --resume ID [...]  the same, for a given session
+  ardvane sessions               list this project's sessions
+  ardvane version
 
 The provider comes from the environment: ANTHROPIC_API_KEY, OPENAI_API_KEY,
 GEMINI_API_KEY, DEEPSEEK_API_KEY or DASHSCOPE_API_KEY, or a running Ollama.
-Set HARNESSCORE_PROVIDER or HARNESSCORE_MODEL (or the flags) to choose.
+Set ARDVANE_PROVIDER or ARDVANE_MODEL (or the flags) to choose.
 
 The agent can read the project's files (not .env files, keys, .git or
-.harnesscore). It can't change files or run commands yet.
+.ardvane). It can't change files or run commands yet.
 
-Run "harnesscore run -h" for the run flags.
+Run "ardvane run -h" for the run flags.
 `
 
 // Main runs the command and returns its exit code.
@@ -83,44 +83,44 @@ func Main(ctx context.Context, args []string, env Env) int {
 	case "sessions":
 		return sessionsCmd(ctx, args[1:], env)
 	case "version", "--version":
-		fmt.Fprintf(env.Stdout, "harnesscore %s\n", env.Version)
+		fmt.Fprintf(env.Stdout, "ardvane %s\n", env.Version)
 		return exitOK
 	case "help", "-h", "--help":
 		fmt.Fprint(env.Stdout, usage)
 		return exitOK
 	default:
-		fmt.Fprintf(env.Stderr, "harnesscore: unknown command %q\n\n%s", args[0], usage)
+		fmt.Fprintf(env.Stderr, "ardvane: unknown command %q\n\n%s", args[0], usage)
 		return exitUsage
 	}
 }
 
 func sessionsCmd(ctx context.Context, args []string, env Env) int {
 	if len(args) > 1 || (len(args) == 1 && args[0] != "ls") {
-		fmt.Fprintln(env.Stderr, "usage: harnesscore sessions [ls]")
+		fmt.Fprintln(env.Stderr, "usage: ardvane sessions [ls]")
 		return exitUsage
 	}
 	proj, err := findProject(env.Dir, env.Home)
 	if err != nil {
-		fmt.Fprintf(env.Stderr, "harnesscore: %v\n", err)
+		fmt.Fprintf(env.Stderr, "ardvane: %v\n", err)
 		return exitFailed
 	}
 	// Looking must not create anything: no sessions folder, no sessions.
 	if _, err := os.Stat(proj.sessionsDir()); errors.Is(err, fs.ErrNotExist) {
-		fmt.Fprintf(env.Stdout, "No sessions in %s yet. Start one with: harnesscore run \"task\"\n", proj.root)
+		fmt.Fprintf(env.Stdout, "No sessions in %s yet. Start one with: ardvane run \"task\"\n", proj.root)
 		return exitOK
 	}
 	store, err := filestore.New(proj.sessionsDir())
 	if err != nil {
-		fmt.Fprintf(env.Stderr, "harnesscore: %v\n", err)
+		fmt.Fprintf(env.Stderr, "ardvane: %v\n", err)
 		return exitFailed
 	}
 	list, err := listSessions(ctx, proj.sessionsDir(), store)
 	if err != nil {
-		fmt.Fprintf(env.Stderr, "harnesscore: %v\n", err)
+		fmt.Fprintf(env.Stderr, "ardvane: %v\n", err)
 		return exitFailed
 	}
 	if len(list) == 0 {
-		fmt.Fprintf(env.Stdout, "No sessions in %s yet. Start one with: harnesscore run \"task\"\n", proj.root)
+		fmt.Fprintf(env.Stdout, "No sessions in %s yet. Start one with: ardvane run \"task\"\n", proj.root)
 		return exitOK
 	}
 	tw := tabwriter.NewWriter(env.Stdout, 0, 4, 2, ' ', 0)

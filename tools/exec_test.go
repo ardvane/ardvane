@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/harnesscore/harnesscore/llm"
+	"github.com/ardvane/ardvane/llm"
 )
 
 // tracker records how many calls are running at once.

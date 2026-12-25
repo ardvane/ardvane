@@ -1,5 +1,5 @@
 // Support-agent is a customer support agent for an invented online shop,
-// built on harnesscore. It shows the parts working together on one task:
+// built on ardvane. It shows the parts working together on one task:
 // read tools, a refund that needs approval and can never be paid twice
 // (idempotency keys), an email that needs approval, business rules enforced
 // by the tools, a reply policy checked by a validator, a report stage that
@@ -25,8 +25,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/harnesscore/harnesscore"
-	"github.com/harnesscore/harnesscore/llm/auto"
+	"github.com/ardvane/ardvane"
+	"github.com/ardvane/ardvane/llm/auto"
 )
 
 const defaultTicket = "Hi, I'm maya.okafor@example.com. The brass desk lamp I ordered arrived broken. Can I get a refund?"
@@ -72,28 +72,28 @@ func run(ctx context.Context, ticket, approve string, in io.Reader, out, errOut 
 }
 
 // newApprover returns the approver for -approve.
-func newApprover(mode string, in io.Reader, out io.Writer) (harnesscore.Approver, error) {
-	decide := func(v harnesscore.Verdict, by string) harnesscore.Approver {
-		return harnesscore.ApproverFunc(func(context.Context, harnesscore.ApprovalRequest) (harnesscore.Decision, error) {
-			return harnesscore.Decision{Verdict: v, By: by, Reason: "declined by the operator"}, nil
+func newApprover(mode string, in io.Reader, out io.Writer) (ardvane.Approver, error) {
+	decide := func(v ardvane.Verdict, by string) ardvane.Approver {
+		return ardvane.ApproverFunc(func(context.Context, ardvane.ApprovalRequest) (ardvane.Decision, error) {
+			return ardvane.Decision{Verdict: v, By: by, Reason: "declined by the operator"}, nil
 		})
 	}
 	switch mode {
 	case "yes":
-		return decide(harnesscore.VerdictApprove, "-approve=yes"), nil
+		return decide(ardvane.VerdictApprove, "-approve=yes"), nil
 	case "no":
-		return decide(harnesscore.VerdictReject, "-approve=no"), nil
+		return decide(ardvane.VerdictReject, "-approve=no"), nil
 	case "ask":
 		lines := bufio.NewScanner(in)
 		var mu sync.Mutex
-		return harnesscore.ApproverFunc(func(_ context.Context, req harnesscore.ApprovalRequest) (harnesscore.Decision, error) {
+		return ardvane.ApproverFunc(func(_ context.Context, req ardvane.ApprovalRequest) (ardvane.Decision, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			fmt.Fprintf(out, "\napprove %s %s? [y/N] ", req.Call.Name, req.Call.Arguments)
 			if lines.Scan() && strings.EqualFold(strings.TrimSpace(lines.Text()), "y") {
-				return harnesscore.Decision{Verdict: harnesscore.VerdictApprove, By: "operator"}, nil
+				return ardvane.Decision{Verdict: ardvane.VerdictApprove, By: "operator"}, nil
 			}
-			return harnesscore.Decision{Verdict: harnesscore.VerdictReject, By: "operator", Reason: "declined by the operator"}, nil
+			return ardvane.Decision{Verdict: ardvane.VerdictReject, By: "operator", Reason: "declined by the operator"}, nil
 		}), nil
 	default:
 		return nil, fmt.Errorf("-approve must be ask, yes or no, not %q", mode)
@@ -101,25 +101,25 @@ func newApprover(mode string, in io.Reader, out io.Writer) (harnesscore.Approver
 }
 
 // progress prints what the agent does as it happens.
-func progress(out io.Writer) harnesscore.EventSink {
+func progress(out io.Writer) ardvane.EventSink {
 	var mu sync.Mutex
-	return harnesscore.SinkFunc(func(e harnesscore.Event) {
+	return ardvane.SinkFunc(func(e ardvane.Event) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch e.Type {
-		case harnesscore.EventToolCall:
+		case ardvane.EventToolCall:
 			mark := ""
 			if e.Tool.IsError {
 				mark = " (refused)"
 			}
 			fmt.Fprintf(out, "  > %s%s\n", e.Tool.Name, mark)
-		case harnesscore.EventApprovalDecided:
+		case ardvane.EventApprovalDecided:
 			fmt.Fprintf(out, "  ! %s: %s by %s\n", e.Approval.Name, e.Approval.Verdict, e.Approval.By)
-		case harnesscore.EventValidated:
+		case ardvane.EventValidated:
 			if !e.Validation.OK {
 				fmt.Fprintln(out, "  ! the reply broke the reply policy and was sent back")
 			}
-		case harnesscore.EventStageStarted:
+		case ardvane.EventStageStarted:
 			fmt.Fprintf(out, "  [%s]\n", e.Stage)
 		}
 	})

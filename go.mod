@@ -1,4 +1,4 @@
-module github.com/harnesscore/harnesscore
+module github.com/ardvane/ardvane
 
 go 1.27.5
 

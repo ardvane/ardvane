@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/harnesscore/harnesscore/schema/journal_entry.v1.json",
+  "$id": "https://github.com/ardvane/ardvane/schema/journal_entry.v1.json",
   "title": "JournalEntry",
-  "description": "The record of one model or tool call (Go: harnesscore.Entry), keyed by run_id and seq. Used for crash recovery, eval recordings and debugging. Unknown fields must be ignored by readers.",
+  "description": "The record of one model or tool call (Go: ardvane.Entry), keyed by run_id and seq. Used for crash recovery, eval recordings and debugging. Unknown fields must be ignored by readers.",
   "type": "object",
   "required": ["schema_version", "run_id", "seq", "kind", "fingerprint", "time", "duration_ms"],
   "properties": {
