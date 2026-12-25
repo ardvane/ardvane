@@ -34,6 +34,19 @@ Agent = model + harness. harnesscore aims to be a complete, modern harness that 
 
 Decisions are recorded as ADRs in [`docs/adr/`](docs/adr/), and what we learn while building each part goes in [`docs/learn/`](docs/learn/).
 
+## Try it (experimental)
+
+```sh
+export GEMINI_API_KEY=...            # or ANTHROPIC_, OPENAI_, DEEPSEEK_ or DASHSCOPE_API_KEY, or run Ollama
+go install github.com/harnesscore/harnesscore/cmd/harnesscore@latest
+cd your-project
+harnesscore run "What does this project do?"
+harnesscore run --continue "Where is the config loaded?"
+harnesscore sessions
+```
+
+The agent can read the project's files (not `.env` files, keys, `.git` or `.harnesscore`); it can't change files or run commands yet. Sessions are kept in `.harnesscore/sessions`, which is git-ignored. The library's smallest use is [`examples/minimal`](examples/minimal/main.go).
+
 ## Development
 
 Requires Go 1.27.5 or newer (the oldest Go with every known standard-library security fix). With the default `GOTOOLCHAIN=auto`, an older Go downloads it automatically.

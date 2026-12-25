@@ -10,6 +10,7 @@ One file per decision: `NNNN-short-title.md`, numbered in order, never renumbere
 | [0004](0004-approvals-and-in-doubt-calls.md) | Approvals, idempotency keys and in-doubt tool calls | Accepted |
 | [0005](0005-stages-budgets-and-stuck-detection.md) | The default agent: optional stages, budgets and stuck detection | Accepted |
 | [0006](0006-file-store-and-fault-hardening.md) | A file store for local runs, and hardening against faults | Accepted |
+| [0007](0007-experimental-cli-and-sessions.md) | An experimental CLI with sessions in the working directory | Accepted |
 
 ## Template
 

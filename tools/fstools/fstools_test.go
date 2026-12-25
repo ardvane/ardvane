@@ -96,6 +96,14 @@ func TestReadFile(t *testing.T) {
 	if !strings.Contains(res.Content, "lines 3-3 of 4") || !strings.Contains(res.Content, "start_line 4") {
 		t.Errorf("%+v", res)
 	}
+	// Numbers sent as strings, as small models do, are accepted.
+	res = call(t, f, "read_file", map[string]any{"path": "src/order.go", "start_line": "3", "max_lines": "1"})
+	if res.IsError || !strings.Contains(res.Content, "lines 3-3 of 4") {
+		t.Errorf("string numbers: %+v", res)
+	}
+	if res := call(t, f, "read_file", map[string]any{"path": "src/order.go", "max_lines": "many"}); !res.IsError || !strings.Contains(res.Content, "whole number") {
+		t.Errorf("non-number: %+v", res)
+	}
 	res = call(t, f, "read_file", map[string]any{"path": "src/order.go", "start_line": 9})
 	if !res.IsError || !strings.Contains(res.Content, "past the end") {
 		t.Errorf("%+v", res)
@@ -144,7 +152,7 @@ func TestPathsCantLeaveTheProject(t *testing.T) {
 	if err := os.Symlink("src/order.go", filepath.Join(dir, "link-in")); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{"../outside.txt", "src/../../outside.txt", outside, "/etc/passwd", `C:\Windows\win.ini`, "link-out"} {
+	for _, p := range []string{"../outside.txt", "src/../../outside.txt", outside, "/etc/passwd", `C:\Windows\win.ini`, "link-out", "~", "~/.bashrc"} {
 		res := call(t, f, "read_file", map[string]any{"path": p})
 		if !res.IsError || strings.Contains(res.Content, "secret outside") {
 			t.Errorf("read_file(%q) = %+v", p, res)
@@ -156,6 +164,12 @@ func TestPathsCantLeaveTheProject(t *testing.T) {
 	}
 	if res := call(t, f, "read_file", map[string]any{"path": "link-in"}); res.IsError {
 		t.Errorf("a link inside the project was refused: %+v", res)
+	}
+	if res := call(t, f, "list_dir", map[string]any{"path": "~/"}); !res.IsError || !strings.Contains(res.Content, "home folder") {
+		t.Errorf("list_dir(~/) = %+v", res)
+	}
+	if res := call(t, f, "read_file", map[string]any{"path": "LICENSE.txt"}); !strings.Contains(res.Content, "Use list_dir") {
+		t.Errorf("a missing file doesn't say what to do: %+v", res)
 	}
 	if res := call(t, f, "list_dir", map[string]any{"path": ".."}); !res.IsError {
 		t.Errorf("list_dir(..) = %+v", res)
