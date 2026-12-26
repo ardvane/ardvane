@@ -24,10 +24,28 @@ What follows from this:
 
 How Ardvane does it: `llm/structured` (ADR-0011).
 
+## Model capabilities
+
+A harness has to know what a model can do before it relies on it: whether it calls tools, takes images, thinks first, supports constrained output, and how much it can read and write. A table shipped with the harness goes stale within weeks, as new models arrive and old ones are retired. So the first source should be the provider itself, at run time:
+
+| Provider | What its API reports per model |
+|---|---|
+| Anthropic | The Models API (`GET /v1/models`, `/v1/models/{id}`) has `max_input_tokens`, `max_tokens` and a `capabilities` object: `structured_outputs`, `thinking` (with the types it accepts), `image_input`, `pdf_input`, `effort`, `context_management` and more. Tool use isn't listed, because every Messages API model has it. |
+| Gemini | `inputTokenLimit`, `outputTokenLimit`, `supportedGenerationMethods`, and a `thinking` flag. Nothing about tools or structured output. |
+| Ollama | Native `/api/show` returns `capabilities` (`completion`, `tools`, `vision`, `thinking`, …) and `model_info` without loading the model. Its `context_length` is the trained maximum, but the server runs models with a much smaller window by default (4096, set by `OLLAMA_CONTEXT_LENGTH`), so it overstates what a request can use. |
+| OpenAI, DeepSeek, Qwen | `/models` lists IDs only. |
+
+What follows from this:
+- **"Unknown" is a real answer** and must stay distinct from "no". A harness that turned unknown into yes would send tools to models that can't use them, and one that turned it into no would refuse models that can.
+- **A wrong limit is worse than none.** Ollama's trained context length would tell a context budget it has 32 times the room it really has, and the server would silently drop the start of the conversation.
+- **The host still knows things the provider doesn't say:** its own Ollama context setting, a fine-tuned model's real abilities. That knowledge belongs in a table the host passes in, layered on top of what the provider reports.
+
+Ardvane's version: `llm.ModelInfo.Capabilities` (yes, no or unknown per capability), `llm.Describe` (the adapter's report with the host's `ModelTable` on top), and `auto` skipping models that report no tool support.
+
 ## Sources
 
-- Anthropic: [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs), [schema rules](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules)
+- Anthropic: [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs), [schema rules](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules), [List Models](https://platform.claude.com/docs/en/api/models/list)
 - OpenAI: [structured outputs guide](https://developers.openai.com/api/docs/guides/structured-outputs), [Chat Completions reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
 - Google: [Gemini API generateContent reference](https://aistudio.google.com/api-reference/generate-content), [structured output](https://aistudio.google.com/docs/structured-output)
 - DeepSeek: [JSON mode](https://api-docs.deepseek.com/guides/json_mode)
-- Ollama: [structured outputs](https://docs.ollama.com/capabilities/structured-outputs)
+- Ollama: [structured outputs](https://docs.ollama.com/capabilities/structured-outputs); `/api/show` behaviour checked against a local Ollama on 2026-12-26

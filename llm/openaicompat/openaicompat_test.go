@@ -338,3 +338,48 @@ func TestStructuredOutputWhereThePresetSupportsIt(t *testing.T) {
 		t.Errorf("response_format sent without an output format: %s", got.body)
 	}
 }
+
+func TestDescribeModel(t *testing.T) {
+	// Ollama: /api/show next to the /v1 base, without loading the model.
+	c, got, _ := fake(t, Ollama(), "", 200, `{"capabilities":["completion","tools","vision"],"model_info":{"llama.context_length":131072}}`, nil)
+	info, err := c.DescribeModel(context.Background(), "llama3.2:latest")
+	want := llm.ModelInfo{ID: "llama3.2:latest", Capabilities: llm.Capabilities{Tools: llm.Supported, Thinking: llm.Unsupported, ImageInput: llm.Supported}}
+	if err != nil || info != want {
+		t.Fatalf("%v %+v", err, info)
+	}
+	if got.method != "POST" || got.path != "/api/show" || string(got.body) != `{"model":"llama3.2:latest"}` {
+		t.Errorf("request %s %s %s", got.method, got.path, got.body)
+	}
+	// A model without tools says so.
+	c, _, _ = fake(t, Ollama(), "", 200, `{"capabilities":["completion","thinking"]}`, nil)
+	if info, _ := c.DescribeModel(context.Background(), "deepseek-r1"); info.Capabilities.Tools != llm.Unsupported || info.Capabilities.Thinking != llm.Supported {
+		t.Errorf("no tools: %+v", info)
+	}
+	// An old Ollama without the capabilities field: unknown, not "no".
+	c, _, _ = fake(t, Ollama(), "", 200, `{"model_info":{}}`, nil)
+	if info, _ := c.DescribeModel(context.Background(), "old"); info.Capabilities != (llm.Capabilities{}) {
+		t.Errorf("old ollama: %+v", info)
+	}
+	for status, kind := range map[int]llm.ErrorKind{404: llm.ErrModelNotFound, 500: llm.ErrServer} {
+		c, _, _ := fake(t, Ollama(), "", status, `{"error":"model 'nope' not found"}`, nil)
+		if _, err := c.DescribeModel(context.Background(), "nope"); llm.KindOf(err) != kind {
+			t.Errorf("status %d: %v", status, err)
+		}
+	}
+	c, _, _ = fake(t, Ollama(), "", 200, `{not json`, nil)
+	if _, err := c.DescribeModel(context.Background(), "x"); llm.KindOf(err) != llm.ErrServer {
+		t.Errorf("malformed: %v", err)
+	}
+	// Other servers: found in the list, capabilities unknown; or not found.
+	c, _, _ = fake(t, OpenAI(), testKey, 200, `{"data":[{"id":"gpt-x"},{"id":"gpt-y"}]}`, nil)
+	if info, err := c.DescribeModel(context.Background(), "gpt-y"); err != nil || info != (llm.ModelInfo{ID: "gpt-y"}) {
+		t.Errorf("listed: %v %+v", err, info)
+	}
+	if _, err := c.DescribeModel(context.Background(), "gpt-z"); llm.KindOf(err) != llm.ErrModelNotFound {
+		t.Errorf("unlisted: %v", err)
+	}
+	c, _, _ = fake(t, OpenAI(), testKey, 401, `{"error":{"message":"bad key"}}`, nil)
+	if _, err := c.DescribeModel(context.Background(), "gpt-y"); llm.KindOf(err) != llm.ErrAuth {
+		t.Errorf("list error: %v", err)
+	}
+}

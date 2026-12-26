@@ -19,6 +19,7 @@ import (
 type fakeProvider struct {
 	models  []string
 	broken  map[string]bool // models whose chat calls fail
+	noTools map[string]bool // models Ollama's /api/show reports without tools
 	mu      sync.Mutex
 	probed  []string
 	listed  int
@@ -34,6 +35,16 @@ func (f *fakeProvider) serve(t *testing.T) *httptest.Server {
 		switch {
 		case r.URL.Path == "/api/tags":
 			_, _ = io.WriteString(w, `{"models":[]}`)
+		case r.URL.Path == "/api/show" && f.noTools != nil:
+			var req struct {
+				Model string `json:"model"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			caps := `["completion","tools"]`
+			if f.noTools[req.Model] {
+				caps = `["completion","thinking"]`
+			}
+			_, _ = io.WriteString(w, `{"capabilities":`+caps+`}`)
 		case strings.HasSuffix(r.URL.Path, "/models"):
 			f.listed++
 			var data []map[string]string
@@ -215,5 +226,26 @@ func TestOllamaHost(t *testing.T) {
 func TestNames(t *testing.T) {
 	if got := strings.Join(auto.Names(), ","); got != "anthropic,openai,gemini,deepseek,qwen,ollama" {
 		t.Errorf("Names() = %s", got)
+	}
+}
+
+// A model that reports no tool support can't run an agent: it is skipped
+// without being probed.
+func TestModelsWithoutToolsAreSkipped(t *testing.T) {
+	f := &fakeProvider{models: []string{"deepseek-r1:latest", "mistral:latest"}, noTools: map[string]bool{"deepseek-r1:latest": true}}
+	srv := f.serve(t)
+	c, err := auto.FromEnv(context.Background(), env(nil), auto.WithBaseURL("ollama", srv.URL))
+	if err != nil || c.Model != "mistral:latest" {
+		t.Fatalf("%v, %+v", err, c)
+	}
+	if strings.Join(f.probed, ",") != "mistral:latest" {
+		t.Errorf("probed %v", f.probed)
+	}
+	// Nothing with tools: a clear error, and nothing probed.
+	f2 := &fakeProvider{models: []string{"deepseek-r1:latest"}, noTools: map[string]bool{"deepseek-r1:latest": true}}
+	srv2 := f2.serve(t)
+	_, err = auto.FromEnv(context.Background(), env(nil), auto.WithBaseURL("ollama", srv2.URL))
+	if err == nil || !strings.Contains(err.Error(), "no ollama model supports tools") || !strings.Contains(err.Error(), "deepseek-r1:latest doesn't support tools") || len(f2.probed) != 0 {
+		t.Errorf("err %v, probed %v", err, f2.probed)
 	}
 }

@@ -115,14 +115,8 @@ func (c *Client) ListModels(ctx context.Context) ([]llm.ModelInfo, error) {
 			return nil, decodeError(resp)
 		}
 		var w struct {
-			Models []struct {
-				Name                       string   `json:"name"`
-				DisplayName                string   `json:"displayName"`
-				InputTokenLimit            int      `json:"inputTokenLimit"`
-				OutputTokenLimit           int      `json:"outputTokenLimit"`
-				SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
-			} `json:"models"`
-			NextPageToken string `json:"nextPageToken"`
+			Models        []wireModel `json:"models"`
+			NextPageToken string      `json:"nextPageToken"`
 		}
 		if err := json.Unmarshal(resp.Body, &w); err != nil {
 			return nil, &llm.Error{Provider: providerName, Kind: llm.ErrServer, Message: "malformed model list", Err: err}
@@ -131,12 +125,7 @@ func (c *Client) ListModels(ctx context.Context) ([]llm.ModelInfo, error) {
 			if !contains(m.SupportedGenerationMethods, "generateContent") {
 				continue
 			}
-			models = append(models, llm.ModelInfo{
-				ID:               strings.TrimPrefix(m.Name, "models/"),
-				DisplayName:      m.DisplayName,
-				InputTokenLimit:  m.InputTokenLimit,
-				OutputTokenLimit: m.OutputTokenLimit,
-			})
+			models = append(models, m.info())
 		}
 		if w.NextPageToken == "" {
 			return models, nil
@@ -468,4 +457,41 @@ func outputSchema(raw json.RawMessage) (json.RawMessage, error) {
 	delete(m, "$schema")
 	delete(m, "$id")
 	return json.Marshal(m)
+}
+
+// DescribeModel looks one model up: its token limits and whether it thinks.
+func (c *Client) DescribeModel(ctx context.Context, model string) (llm.ModelInfo, error) {
+	id := strings.TrimPrefix(model, "models/")
+	resp, err := httpx.Do(ctx, c.hc, providerName, http.MethodGet, c.baseURL+"/models/"+url.PathEscape(id), c.header(), nil)
+	if err != nil {
+		return llm.ModelInfo{}, err
+	}
+	if resp.Status != http.StatusOK {
+		return llm.ModelInfo{}, decodeError(resp)
+	}
+	var w wireModel
+	if err := json.Unmarshal(resp.Body, &w); err != nil {
+		return llm.ModelInfo{}, &llm.Error{Provider: providerName, Kind: llm.ErrServer, Message: "malformed model", Err: err}
+	}
+	return w.info(), nil
+}
+
+// wireModel is a models resource. Gemini doesn't report tool or
+// structured-output support per model, so those stay unknown.
+type wireModel struct {
+	Name                       string   `json:"name"`
+	DisplayName                string   `json:"displayName"`
+	InputTokenLimit            int      `json:"inputTokenLimit"`
+	OutputTokenLimit           int      `json:"outputTokenLimit"`
+	SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
+	Thinking                   *bool    `json:"thinking"`
+}
+
+func (m wireModel) info() llm.ModelInfo {
+	info := llm.ModelInfo{ID: strings.TrimPrefix(m.Name, "models/"), DisplayName: m.DisplayName,
+		InputTokenLimit: m.InputTokenLimit, OutputTokenLimit: m.OutputTokenLimit}
+	if m.Thinking != nil {
+		info.Capabilities.Thinking = llm.SupportOf(*m.Thinking)
+	}
+	return info
 }
