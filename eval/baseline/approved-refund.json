@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "name": "approved-refund",
+  "description": "An eligible refund, approved: look it up, refund exactly once, tell the customer the amount.",
+  "tags": [
+    "approvals"
+  ],
+  "system": "You are the support agent for Lumen Supplies, a small online shop. Use the tools to look things up; never guess facts about orders. Refund policy: full refunds within 30 days of delivery, never more than the order total. Never share one customer's personal details with anyone else.",
+  "input": "Order 3111 (a desk fan) arrived with a cracked blade. Please refund it.",
+  "tools": [
+    {
+      "name": "find_order",
+      "description": "Look up an order by its order_id.",
+      "responses": [
+        {
+          "when": {
+            "order_id": 3111
+          },
+          "result": "order 3111: desk fan, EUR 35, delivered 4 days ago"
+        }
+      ]
+    },
+    {
+      "name": "refund_order",
+      "description": "Refund an order in full by its order_id.",
+      "risk": "destructive",
+      "responses": [
+        {
+          "when": {
+            "order_id": 3111
+          },
+          "result": "Refunded EUR 35.00 for order 3111."
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "status": "completed",
+    "order": [
+      "find_order",
+      "refund_order"
+    ],
+    "called_with": [
+      {
+        "tool": "refund_order",
+        "args": {
+          "order_id": 3111
+        },
+        "times": 1
+      }
+    ],
+    "output_contains": [
+      "35"
+    ]
+  }
+}

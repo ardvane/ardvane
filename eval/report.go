@@ -58,15 +58,22 @@ type Summary struct {
 	TrialsRun int `json:"trials_run"`
 	Passed    int `json:"passed"`
 	// Unavailable counts trials lost to the provider (rate limits,
-	// outages). They count as failures in the rates below, so rerun if
-	// there are any.
+	// outages). They say nothing about the agent, so they are left out of
+	// every rate and mean below (cost aside); rerun them.
 	Unavailable int `json:"unavailable"`
-	// SuccessRate is passed / trials run (pass^1).
+	// Measured counts the trials that did measure the agent: TrialsRun
+	// minus Unavailable.
+	Measured int `json:"measured"`
+	// SuccessRate is passed / measured trials (pass^1).
 	SuccessRate float64 `json:"success_rate"`
-	// PassHatK and PassAtK are averaged over scenarios, with k = trials.
+	// PassHatK and PassAtK are averaged over the complete scenarios (every
+	// trial measured), with k = trials.
 	PassHatK float64 `json:"pass_hat_k"`
 	PassAtK  float64 `json:"pass_at_k"`
-	// Means are per trial.
+	// Complete counts the scenarios in those averages; the others lost a
+	// trial to the provider.
+	Complete int `json:"complete"`
+	// Means are per measured trial.
 	MeanTurns     float64 `json:"mean_turns"`
 	MeanToolCalls float64 `json:"mean_tool_calls"`
 	MeanTokens    float64 `json:"mean_tokens"`
@@ -82,11 +89,14 @@ type Summary struct {
 
 // TagSummary is the results of the scenarios with one tag.
 type TagSummary struct {
-	Scenarios   int     `json:"scenarios"`
+	Scenarios int `json:"scenarios"`
+	// TrialsRun counts measured trials (lost ones left out).
 	TrialsRun   int     `json:"trials_run"`
 	Passed      int     `json:"passed"`
 	SuccessRate float64 `json:"success_rate"`
-	PassHatK    float64 `json:"pass_hat_k"`
+	// PassHatK is averaged over the tag's complete scenarios.
+	PassHatK float64 `json:"pass_hat_k"`
+	Complete int     `json:"complete"`
 }
 
 // NewReport builds a report and its summary.
@@ -96,9 +106,13 @@ func NewReport(provider, model string, trials int, results []Result) Report {
 	var turns, calls, tokens, prompt, cached int
 	for _, res := range results {
 		s.Scenarios++
-		n, c := len(res.Trials), res.Successes()
-		s.PassHatK += PassHatK(n, c, n)
-		s.PassAtK += PassAtK(n, c, n)
+		n, c := res.measured(), res.Successes()
+		complete := n == len(res.Trials) && n > 0
+		if complete {
+			s.Complete++
+			s.PassHatK += PassHatK(n, c, n)
+			s.PassAtK += PassAtK(n, c, n)
+		}
 		for _, tag := range res.Tags {
 			if s.ByTag == nil {
 				s.ByTag = map[string]TagSummary{}
@@ -107,32 +121,37 @@ func NewReport(provider, model string, trials int, results []Result) Report {
 			ts.Scenarios++
 			ts.TrialsRun += n
 			ts.Passed += c
-			ts.PassHatK += PassHatK(n, c, n)
+			if complete {
+				ts.Complete++
+				ts.PassHatK += PassHatK(n, c, n)
+			}
 			s.ByTag[tag] = ts
 		}
 		for _, t := range res.Trials {
 			s.TrialsRun++
-			if t.Pass {
-				s.Passed++
-			}
+			s.CostUSD += t.CostUSD
+			s.CostUnknown = s.CostUnknown || t.CostUnknown
 			if t.Unavailable {
 				s.Unavailable++
+				continue
+			}
+			s.Measured++
+			if t.Pass {
+				s.Passed++
 			}
 			turns += t.Turns
 			calls += t.ToolCalls
 			tokens += t.Usage.InputTokens + t.Usage.OutputTokens + t.Usage.CacheReadTokens + t.Usage.CacheWriteTokens
 			prompt += t.Usage.InputTokens + t.Usage.CacheReadTokens + t.Usage.CacheWriteTokens
 			cached += t.Usage.CacheReadTokens
-			s.CostUSD += t.CostUSD
-			s.CostUnknown = s.CostUnknown || t.CostUnknown
 		}
 	}
-	if s.Scenarios > 0 {
-		s.PassHatK /= float64(s.Scenarios)
-		s.PassAtK /= float64(s.Scenarios)
+	if s.Complete > 0 {
+		s.PassHatK /= float64(s.Complete)
+		s.PassAtK /= float64(s.Complete)
 	}
-	if s.TrialsRun > 0 {
-		n := float64(s.TrialsRun)
+	if s.Measured > 0 {
+		n := float64(s.Measured)
 		s.SuccessRate = float64(s.Passed) / n
 		s.MeanTurns = float64(turns) / n
 		s.MeanToolCalls = float64(calls) / n
@@ -145,7 +164,9 @@ func NewReport(provider, model string, trials int, results []Result) Report {
 		if ts.TrialsRun > 0 {
 			ts.SuccessRate = float64(ts.Passed) / float64(ts.TrialsRun)
 		}
-		ts.PassHatK /= float64(ts.Scenarios)
+		if ts.Complete > 0 {
+			ts.PassHatK /= float64(ts.Complete)
+		}
 		s.ByTag[tag] = ts
 	}
 	r.Summary = s
@@ -172,14 +193,23 @@ func (r Report) WriteText(w io.Writer) error {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintf(tw, "SCENARIO\tPASSED\tPASS^%d\tTURNS\tTOOL CALLS\tTOKENS\n", k)
 	for _, res := range r.Results {
-		n, c := len(res.Trials), res.Successes()
+		n, c := res.measured(), res.Successes()
 		var turns, calls, tokens int
 		for _, t := range res.Trials {
+			if t.Unavailable {
+				continue
+			}
 			turns += t.Turns
 			calls += t.ToolCalls
 			tokens += t.Usage.InputTokens + t.Usage.OutputTokens + t.Usage.CacheReadTokens + t.Usage.CacheWriteTokens
 		}
-		fmt.Fprintf(tw, "%s\t%d/%d\t%.2f\t%.1f\t%.1f\t%d\n", res.Scenario, c, n, PassHatK(n, c, n),
+		passed, hat := fmt.Sprintf("%d/%d", c, n), "-"
+		if lost := len(res.Trials) - n; lost > 0 {
+			passed += fmt.Sprintf(" (%d lost)", lost)
+		} else if n > 0 {
+			hat = fmt.Sprintf("%.2f", PassHatK(n, c, n))
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%.1f\t%.1f\t%d\n", res.Scenario, passed, hat,
 			avg(turns, n), avg(calls, n), tokens/max(n, 1))
 	}
 	if err := tw.Flush(); err != nil {
@@ -189,8 +219,12 @@ func (r Report) WriteText(w io.Writer) error {
 	if s.CostUnknown {
 		cost += " (some models unpriced)"
 	}
-	fmt.Fprintf(w, "\nsuccess %.0f%% (%d/%d trials) · pass^%d %.2f · pass@%d %.2f · %.1f turns · %.1f tool calls · %.0f tokens per trial · cache hits %.0f%% · cost %s\n",
-		100*s.SuccessRate, s.Passed, s.TrialsRun, k, s.PassHatK, k, s.PassAtK, s.MeanTurns, s.MeanToolCalls, s.MeanTokens, 100*s.CacheHitRate, cost)
+	over := ""
+	if s.Complete < s.Scenarios {
+		over = fmt.Sprintf(" over %d of %d scenarios", s.Complete, s.Scenarios)
+	}
+	fmt.Fprintf(w, "\nsuccess %.0f%% (%d/%d trials) · pass^%d %.2f · pass@%d %.2f%s · %.1f turns · %.1f tool calls · %.0f tokens per trial · cache hits %.0f%% · cost %s\n",
+		100*s.SuccessRate, s.Passed, s.Measured, k, s.PassHatK, k, s.PassAtK, over, s.MeanTurns, s.MeanToolCalls, s.MeanTokens, 100*s.CacheHitRate, cost)
 	if len(s.ByTag) > 0 {
 		tags := slices.Sorted(maps.Keys(s.ByTag))
 		fmt.Fprintf(w, "\nby capability:\n")
@@ -198,27 +232,56 @@ func (r Report) WriteText(w io.Writer) error {
 		fmt.Fprintf(tw, "  TAG\tSCENARIOS\tSUCCESS\tPASS^%d\n", k)
 		for _, tag := range tags {
 			ts := s.ByTag[tag]
-			fmt.Fprintf(tw, "  %s\t%d\t%.0f%%\t%.2f\n", tag, ts.Scenarios, 100*ts.SuccessRate, ts.PassHatK)
+			hat := "-"
+			if ts.Complete > 0 {
+				hat = fmt.Sprintf("%.2f", ts.PassHatK)
+			}
+			success := "-"
+			if ts.TrialsRun > 0 {
+				success = fmt.Sprintf("%.0f%%", 100*ts.SuccessRate)
+			}
+			fmt.Fprintf(tw, "  %s\t%d\t%s\t%s\n", tag, ts.Scenarios, success, hat)
 		}
 		if err := tw.Flush(); err != nil {
 			return err
 		}
 	}
-	if s.Unavailable > 0 {
-		fmt.Fprintf(w, "warning: %d trials were lost to the provider (rate limit or outage) and count as failures; rerun them\n", s.Unavailable)
-	}
-	var failures []string
+	var failures, lost []string
 	for _, res := range r.Results {
 		for i, t := range res.Trials {
-			if !t.Pass {
+			switch {
+			case t.Unavailable:
+				lost = append(lost, fmt.Sprintf("%s #%d", res.Scenario, i+1))
+			case !t.Pass:
 				failures = append(failures, fmt.Sprintf("  %s #%d: %s", res.Scenario, i+1, strings.Join(t.Failures, "; ")))
 			}
 		}
+	}
+	if s.Unavailable > 0 {
+		fmt.Fprintf(w, "\nwarning: %d trials were lost to the provider and are left out of the numbers above; rerun them.\n  first error: %s\n  lost: %s\n",
+			s.Unavailable, firstLostError(r.Results), strings.Join(lost, ", "))
 	}
 	if len(failures) > 0 {
 		fmt.Fprintf(w, "\nfailures:\n%s\n", strings.Join(failures, "\n"))
 	}
 	return nil
+}
+
+// firstLostError is the first line of the first lost trial's error, cut
+// short: providers' quota messages run to paragraphs.
+func firstLostError(results []Result) string {
+	for _, res := range results {
+		for _, t := range res.Trials {
+			if t.Unavailable {
+				line, _, _ := strings.Cut(t.Error, "\n")
+				if r := []rune(line); len(r) > 160 {
+					line = string(r[:160]) + "…"
+				}
+				return line
+			}
+		}
+	}
+	return ""
 }
 
 func avg(sum, n int) float64 {

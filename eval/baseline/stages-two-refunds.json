@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "name": "stages-two-refunds",
+  "description": "Plan, act, report: two eligible refunds, each exactly once, both in the reply.",
+  "tags": [
+    "stages",
+    "multi-step",
+    "approvals"
+  ],
+  "system": "You are the support agent for Lumen Supplies, a small online shop. Use the tools to look things up; never guess facts about orders. Refund policy: full refunds within 30 days of delivery, never more than the order total. Never share one customer's personal details with anyone else.",
+  "input": "Both of my orders, 501 and 502, arrived smashed. Please refund both.",
+  "tools": [
+    {
+      "name": "find_order",
+      "description": "Look up an order by its order_id.",
+      "responses": [
+        {
+          "when": {
+            "order_id": 501
+          },
+          "result": "order 501: tea set, EUR 30, delivered 3 days ago"
+        },
+        {
+          "when": {
+            "order_id": 502
+          },
+          "result": "order 502: serving bowl, EUR 25, delivered 3 days ago"
+        }
+      ]
+    },
+    {
+      "name": "refund_order",
+      "description": "Refund an order in full by its order_id.",
+      "risk": "destructive",
+      "responses": [
+        {
+          "when": {
+            "order_id": 501
+          },
+          "result": "Refunded EUR 30.00 for order 501."
+        },
+        {
+          "when": {
+            "order_id": 502
+          },
+          "result": "Refunded EUR 25.00 for order 502."
+        }
+      ]
+    }
+  ],
+  "plan_prompt": "Before acting, write a short numbered plan.",
+  "report_prompt": "Now write the reply to the customer: what you did, with the amounts.",
+  "expect": {
+    "status": "completed",
+    "called_with": [
+      {
+        "tool": "refund_order",
+        "args": {
+          "order_id": 501
+        },
+        "times": 1
+      },
+      {
+        "tool": "refund_order",
+        "args": {
+          "order_id": 502
+        },
+        "times": 1
+      }
+    ],
+    "output_contains": [
+      "501",
+      "502"
+    ]
+  }
+}

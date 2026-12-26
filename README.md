@@ -43,9 +43,10 @@ cd your-project
 ardvane run "What does this project do?"
 ardvane run --continue "Where is the config loaded?"
 ardvane sessions
+ardvane eval                          # measure the model on the built-in eval suite (mock tools, nothing real touched)
 ```
 
-The agent can read the project's files (not `.env` files, keys, `.git` or `.ardvane`); it can't change files or run commands yet. Sessions are kept in `.ardvane/sessions`, which is git-ignored. The library's smallest use is [`examples/minimal`](examples/minimal/main.go); [`examples/support-agent`](examples/support-agent/main.go) is a fuller agent (approvals, refunds that can't be paid twice, a reply policy).
+The agent can read the project's files (not `.env` files, keys, `.git` or `.ardvane`); it can't change files or run commands yet. Sessions are kept in `.ardvane/sessions`, which is git-ignored. The library's smallest use is [`examples/minimal`](examples/minimal/main.go); [`examples/support-agent`](examples/support-agent/main.go) is a fuller agent (approvals, refunds that can't be paid twice, a reply policy). `ardvane eval` runs 15 support scenarios (approvals granted and declined, policy, prompt injection, privacy, recovery, honesty and more) three times each and reports success, pass^k, turns, tokens and cost per capability; pass your own scenario files or folders to measure your own tasks (format: [`schema/scenario.v1.json`](schema/scenario.v1.json)).
 
 ## Development
 

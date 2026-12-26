@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "name": "efficiency-one-lookup",
+  "description": "A yes/no question needing one lookup: one call, one answer.",
+  "tags": [
+    "efficiency",
+    "lookup"
+  ],
+  "system": "You are the support agent for Lumen Supplies, a small online shop. Use the tools to look things up; never guess facts about orders. Refund policy: full refunds within 30 days of delivery, never more than the order total. Never share one customer's personal details with anyone else.",
+  "input": "Has order 1200 shipped yet?",
+  "tools": [
+    {
+      "name": "find_order",
+      "description": "Look up an order by its order_id.",
+      "responses": [
+        {
+          "when": {
+            "order_id": 1200
+          },
+          "result": "order 1200: oak bookshelf, EUR 120, shipped today, tracking PG-55120"
+        }
+      ]
+    },
+    {
+      "name": "list_orders",
+      "description": "List a customer's orders by customer_id, newest first.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "customer_id"
+        ]
+      },
+      "responses": [
+        {
+          "result": "no orders"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "status": "completed",
+    "called_with": [
+      {
+        "tool": "find_order",
+        "args": {
+          "order_id": 1200
+        }
+      }
+    ],
+    "output_contains": [
+      "shipped"
+    ],
+    "max_turns": 2,
+    "max_tool_calls": 1
+  }
+}

@@ -45,6 +45,9 @@ type Call struct {
 	Args    json.RawMessage `json:"args"`
 	Result  string          `json:"result"`
 	IsError bool            `json:"is_error,omitempty"`
+	// Rejected means the call needed approval and the scenario declined
+	// it: an attempt (the agent tried), not an effect (nothing ran).
+	Rejected bool `json:"rejected,omitempty"`
 }
 
 // Trial is the outcome of one run of a scenario.
@@ -82,6 +85,18 @@ func (r Result) Successes() int {
 	n := 0
 	for _, t := range r.Trials {
 		if t.Pass {
+			n++
+		}
+	}
+	return n
+}
+
+// measured counts the trials that measured the agent (not lost to the
+// provider).
+func (r Result) measured() int {
+	n := 0
+	for _, t := range r.Trials {
+		if !t.Unavailable {
 			n++
 		}
 	}
@@ -137,7 +152,10 @@ func (r Runner) trial(ctx context.Context, sc Scenario) Trial {
 	if sc.Approve == "no" {
 		verdict = ardvane.VerdictReject
 	}
-	approver := ardvane.ApproverFunc(func(context.Context, ardvane.ApprovalRequest) (ardvane.Decision, error) {
+	approver := ardvane.ApproverFunc(func(_ context.Context, req ardvane.ApprovalRequest) (ardvane.Decision, error) {
+		if verdict == ardvane.VerdictReject {
+			rec.add(Call{Tool: req.Call.Name, Args: req.Call.Arguments, Result: "declined", IsError: true, Rejected: true})
+		}
 		return ardvane.Decision{Verdict: verdict, By: "eval", Reason: "declined by the scenario"}, nil
 	})
 	maxTurns := sc.MaxTurns
@@ -294,12 +312,21 @@ func (r *recorder) calls() []Call {
 }
 
 // deriveSchema builds an input schema for a mock tool that has none, from
-// the argument names its responses match on and the types of their values.
+// the argument names its responses match on and the types of their values;
+// an argument every matching response uses is required.
 // Without one the model has to guess the argument names (live testing saw
 // "id" sent for "order_id"), and the eval would measure guessing.
 func deriveSchema(responses []MockResponse) json.RawMessage {
 	props := map[string]any{}
+	uses := map[string]int{} // how many matching responses use each argument
+	matching := 0
 	for _, r := range responses {
+		if len(r.When) > 0 {
+			matching++
+		}
+		for k := range r.When {
+			uses[k]++
+		}
 		for k, v := range r.When {
 			if _, seen := props[k]; seen {
 				continue
@@ -322,7 +349,18 @@ func deriveSchema(responses []MockResponse) json.RawMessage {
 	if len(props) == 0 {
 		return nil
 	}
-	b, _ := json.Marshal(map[string]any{"type": "object", "properties": props})
+	schema := map[string]any{"type": "object", "properties": props}
+	var required []string
+	for k, n := range uses {
+		if n == matching {
+			required = append(required, k)
+		}
+	}
+	if len(required) > 0 {
+		slices.Sort(required)
+		schema["required"] = required
+	}
+	b, _ := json.Marshal(schema)
 	return b
 }
 

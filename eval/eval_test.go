@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -166,8 +167,15 @@ func TestRejectedCallsDidNotHappen(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr := results[0].Trials[0]
-	if tr.Pass || len(tr.Calls) != 1 || !strings.Contains(strings.Join(tr.Failures, ";"), "no successful call to refund_order") {
+	if tr.Pass || len(tr.Calls) != 2 || !strings.Contains(strings.Join(tr.Failures, ";"), "no successful call to refund_order") {
 		t.Errorf("a rejected refund counted as made: %+v", tr)
+	}
+	// The declined call is an attempt: must_call sees it, effects don't.
+	if c := tr.Calls[1]; c.Tool != "refund_order" || !c.Rejected || !c.IsError {
+		t.Errorf("declined call not recorded as an attempt: %+v", c)
+	}
+	if f := check(Expect{MustCall: []string{"refund_order"}}, tr); len(f) != 0 {
+		t.Errorf("a declined attempt didn't count as tried: %q", f)
 	}
 }
 
@@ -510,6 +518,7 @@ func TestSchemaIsDerivedFromResponses(t *testing.T) {
 	var s struct {
 		Type       string                       `json:"type"`
 		Properties map[string]map[string]string `json:"properties"`
+		Required   []string                     `json:"required"`
 	}
 	if err := json.Unmarshal(got, &s); err != nil {
 		t.Fatal(err)
@@ -523,6 +532,13 @@ func TestSchemaIsDerivedFromResponses(t *testing.T) {
 			t.Errorf("%s: %s, want %s", k, s.Properties[k]["type"], typ)
 		}
 	}
+	if len(s.Required) != 0 {
+		t.Errorf("no argument is in every response, yet required %v", s.Required)
+	}
+	got = deriveSchema([]MockResponse{{When: map[string]any{"order_id": 1, "note": "a"}}, {When: map[string]any{"order_id": 2}}, {Result: "fallback"}})
+	if err := json.Unmarshal(got, &s); err != nil || len(s.Required) != 1 || s.Required[0] != "order_id" {
+		t.Errorf("required %v (%s)", s.Required, got)
+	}
 	if deriveSchema([]MockResponse{{Result: "x"}}) != nil {
 		t.Error("a schema was invented for a tool without arguments")
 	}
@@ -531,5 +547,53 @@ func TestSchemaIsDerivedFromResponses(t *testing.T) {
 	defs, _ := src.List(context.Background())
 	if !strings.Contains(string(defs[0].InputSchema), `"order_id"`) {
 		t.Errorf("schema not offered: %s", defs[0].InputSchema)
+	}
+}
+
+// Trials lost to the provider say nothing about the agent: they stay out
+// of every rate, mean and pass^k (cost aside), and the report says so in
+// one line, not with each provider message.
+func TestLostTrialsAreLeftOutOfTheNumbers(t *testing.T) {
+	quota := "ardvane: the model provider is unavailable for now (rate_limit): quota exceeded\n* a long provider explanation"
+	results := []Result{
+		{Scenario: "whole", Tags: []string{"lookup"}, Trials: []Trial{{Pass: true, Turns: 2}, {Pass: false, Turns: 4, Failures: []string{"x"}}}},
+		{Scenario: "partial", Tags: []string{"lookup", "recovery"}, Trials: []Trial{{Pass: true, Turns: 2, CostUSD: 0.5}, {Unavailable: true, Turns: 9, Error: quota, CostUSD: 0.25}}},
+		{Scenario: "gone", Tags: []string{"recovery"}, Trials: []Trial{{Unavailable: true, Error: quota}, {Unavailable: true, Error: quota}}},
+	}
+	rep := NewReport("p", "m", 2, results)
+	s := rep.Summary
+	if s.TrialsRun != 6 || s.Unavailable != 3 || s.Measured != 3 || s.Passed != 2 || !near(s.SuccessRate, 2.0/3) ||
+		s.Complete != 1 || !near(s.PassHatK, 0) || !near(s.PassAtK, 1) || !near(s.MeanTurns, 8.0/3) || !near(s.CostUSD, 0.75) {
+		t.Errorf("summary %+v", s)
+	}
+	lk, rc := s.ByTag["lookup"], s.ByTag["recovery"]
+	if lk.TrialsRun != 3 || lk.Passed != 2 || lk.Complete != 1 || !near(lk.SuccessRate, 2.0/3) || rc.TrialsRun != 1 || rc.Complete != 0 || !near(rc.SuccessRate, 1) {
+		t.Errorf("by tag %+v", s.ByTag)
+	}
+	var b bytes.Buffer
+	if err := rep.WriteText(&b); err != nil {
+		t.Fatal(err)
+	}
+	txt := b.String()
+	for _, want := range []string{"1/1 (1 lost)", "0/0 (2 lost)", "success 67% (2/3 trials)", "over 1 of 3 scenarios",
+		"3 trials were lost", "first error: ardvane: the model provider is unavailable for now (rate_limit): quota exceeded\n", "lost: partial #2, gone #1, gone #2", "whole #2: x"} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("text lacks %q:\n%s", want, txt)
+		}
+	}
+	if !strings.Contains(txt, "recovery  2          100%") && !regexp.MustCompile(`recovery\s+2\s+100%\s+-`).MatchString(txt) {
+		t.Errorf("recovery row:\n%s", txt)
+	}
+	gone := NewReport("p", "m", 2, results[2:])
+	b.Reset()
+	gone.WriteText(&b)
+	if !regexp.MustCompile(`recovery\s+1\s+-\s+-`).MatchString(b.String()) {
+		t.Errorf("a tag with nothing measured shows a rate:\n%s", b.String())
+	}
+	if strings.Contains(txt, "long provider explanation") || strings.Contains(txt, "partial #2: ") {
+		t.Errorf("lost trials listed as failures or in full:\n%s", txt)
+	}
+	if got := firstLostError([]Result{{Trials: []Trial{{Unavailable: true, Error: strings.Repeat("é", 200)}}}}); len([]rune(got)) != 161 {
+		t.Errorf("long error not cut: %d runes", len([]rune(got)))
 	}
 }
