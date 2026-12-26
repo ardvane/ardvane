@@ -73,11 +73,28 @@ Live checks show the levels do what they say (gpt-oss-20b: 31 thinking tokens at
 
 Ardvane's version: `llm.Request.Effort` with five portable levels, mapped per adapter (ADR-0014).
 
+## Two OpenAI APIs
+
+OpenAI has two chat APIs, and its reasoning models need the newer one.
+
+**Chat Completions** (`/chat/completions`) is the format most other servers copy. A reply is one message with text and tool calls. There is nowhere to put the model's reasoning, so when a reasoning model calls a tool, its thinking is lost before the next step. DeepSeek and Groq work around this with their own extra fields (`reasoning_content`, `reasoning`).
+
+**Responses** (`/responses`) treats a conversation as a list of **items**: user and assistant messages, reasoning, function calls and function results, each a separate object. Reasoning comes back as an item, and OpenAI's guidance is to send every output item back as received, in order. Two ways to keep it:
+- **stateful:** `store: true` and `previous_response_id`, so OpenAI keeps the conversation;
+- **stateless:** `store: false`, so the reasoning comes back as `encrypted_content` that only OpenAI can read, and the client resends everything.
+
+Other differences: tools are flat objects (no nested `function`), structured output moves to `text.format`, effort to `reasoning.effort`, and the reply has a `status` (`completed`, `incomplete` with a reason, `failed`) instead of a finish reason. The stream is typed events, and the last one (`response.completed`) carries the whole response.
+
+Groq serves Responses too (beta). Its gpt-oss reasoning comes back readable (`reasoning_text` content) rather than encrypted, and it refuses `reasoning.summary`.
+
+Ardvane's version: `llm/openai`, stateless, with each reasoning item kept whole in the thinking part's signature (ADR-0015).
+
 ## Sources
 
 - Anthropic: [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs), [schema rules](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules), [List Models](https://platform.claude.com/docs/en/api/models/list)
 - OpenAI: [structured outputs guide](https://developers.openai.com/api/docs/guides/structured-outputs), [Chat Completions reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
 - Google: [Gemini API generateContent reference](https://aistudio.google.com/api-reference/generate-content), [structured output](https://aistudio.google.com/docs/structured-output)
 - DeepSeek: [JSON mode](https://api-docs.deepseek.com/guides/json_mode)
+- OpenAI Responses: [reasoning guide](https://developers.openai.com/api/docs/guides/reasoning), [function calling](https://developers.openai.com/api/docs/guides/function-calling), [Responses reference](https://developers.openai.com/api/reference/resources/responses/methods/create), input item types in the [openai-python SDK](https://github.com/openai/openai-python/tree/main/src/openai/types/responses); Groq [Responses API](https://console.groq.com/docs/responses-api), its behaviour checked live on 2026-12-26
 - Reasoning: Anthropic [adaptive thinking](https://platform.claude.com/docs/en/build-with-claude/thinking/adaptive) and [effort](https://platform.claude.com/docs/en/build-with-claude/effort); Google [thinking](https://aistudio.google.com/docs/thinking) and [thought signatures](https://aistudio.google.com/docs/thought-signatures); Groq [reasoning](https://console.groq.com/docs/reasoning); Groq's `reasoning` field checked live on 2026-12-26
 - Ollama: [structured outputs](https://docs.ollama.com/capabilities/structured-outputs); `/api/show` behaviour checked against a local Ollama on 2026-12-26

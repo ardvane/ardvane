@@ -14,6 +14,12 @@
 // ARDVANE_PROVIDER picks one explicitly and ARDVANE_MODEL a model
 // (or use WithProvider and WithModel).
 //
+// OpenAI is reached through its Responses API (llm/openai), which carries
+// reasoning across tool calls. With OPENAI_BASE_URL set, the server is
+// assumed to speak only Chat Completions (llm/openaicompat), as most
+// OpenAI-compatible servers do. ARDVANE_OPENAI_API=responses or chat
+// overrides either default.
+//
 // The model comes from the provider's own live list, matched against
 // preferences that are only hints, because model IDs are retired often.
 // Every pick is then probed with one tiny real call: providers list models
@@ -35,6 +41,7 @@ import (
 	"github.com/ardvane/ardvane/llm"
 	"github.com/ardvane/ardvane/llm/anthropic"
 	"github.com/ardvane/ardvane/llm/gemini"
+	"github.com/ardvane/ardvane/llm/openai"
 	"github.com/ardvane/ardvane/llm/openaicompat"
 )
 
@@ -243,10 +250,29 @@ func (c *config) client(p provider, key string) (llm.Client, error) {
 	var preset openaicompat.Preset
 	switch p.name {
 	case "openai":
-		preset = openaicompat.OpenAI()
-		if u := strings.TrimSpace(c.getenv("OPENAI_BASE_URL")); u != "" && !hasBase {
-			base, hasBase = u, true
+		envBase := strings.TrimSpace(c.getenv("OPENAI_BASE_URL"))
+		if envBase != "" && !hasBase {
+			base, hasBase = envBase, true
 		}
+		api := strings.TrimSpace(c.getenv("ARDVANE_OPENAI_API"))
+		switch api {
+		case "":
+			api = "responses"
+			if envBase != "" {
+				api = "chat"
+			}
+		case "responses", "chat":
+		default:
+			return nil, fmt.Errorf("auto: ARDVANE_OPENAI_API is %q; use responses or chat", api)
+		}
+		if api == "responses" {
+			opts := []openai.Option{openai.WithHTTPClient(c.hc)}
+			if hasBase {
+				opts = append(opts, openai.WithBaseURL(base))
+			}
+			return openai.New(key, opts...)
+		}
+		preset = openaicompat.OpenAI()
 	case "deepseek":
 		preset = openaicompat.DeepSeek()
 	case "qwen":

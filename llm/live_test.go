@@ -24,6 +24,7 @@ import (
 	"github.com/ardvane/ardvane/llm"
 	"github.com/ardvane/ardvane/llm/anthropic"
 	"github.com/ardvane/ardvane/llm/gemini"
+	"github.com/ardvane/ardvane/llm/openai"
 	"github.com/ardvane/ardvane/llm/openaicompat"
 )
 
@@ -59,6 +60,14 @@ func providers() []liveProvider {
 		{
 			name: "openai", modelEnv: "ARDVANE_OPENAI_MODEL", keyEnvs: []string{"OPENAI_API_KEY"},
 			prefs:     []string{"mini"},
+			newClient: func(k string) (llm.Client, error) { return openai.New(k, openai.WithStreaming(streamOn())) },
+			bad: func() (llm.Client, error) {
+				return openai.New("invalid-key-for-test", openai.WithStreaming(streamOn()))
+			},
+		},
+		{
+			name: "openai-chat", modelEnv: "ARDVANE_OPENAI_MODEL", keyEnvs: []string{"OPENAI_API_KEY"},
+			prefs:     []string{"mini"},
 			newClient: func(k string) (llm.Client, error) { return openaicompat.New(openaicompat.OpenAI(), k, compatStream()) },
 			bad: func() (llm.Client, error) {
 				return openaicompat.New(openaicompat.OpenAI(), "invalid-key-for-test", compatStream())
@@ -88,6 +97,17 @@ func providers() []liveProvider {
 			newClient: func(k string) (llm.Client, error) { return openaicompat.New(openaicompat.Groq(), k, compatStream()) },
 			bad: func() (llm.Client, error) {
 				return openaicompat.New(openaicompat.Groq(), "invalid-key-for-test", compatStream())
+			},
+		},
+		{
+			// Groq's Responses API (beta), through the OpenAI Responses adapter.
+			name: "groq-responses", modelEnv: "ARDVANE_GROQ_MODEL", keyEnvs: []string{"GROQ_API_KEY"},
+			prefs: []string{"gpt-oss-20b", "gpt-oss"},
+			newClient: func(k string) (llm.Client, error) {
+				return openai.New(k, openai.WithBaseURL(openai.GroqBaseURL), openai.WithName("groq"), openai.WithStreaming(streamOn()))
+			},
+			bad: func() (llm.Client, error) {
+				return openai.New("invalid-key-for-test", openai.WithBaseURL(openai.GroqBaseURL), openai.WithName("groq"))
 			},
 		},
 		{

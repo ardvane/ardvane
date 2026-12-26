@@ -26,6 +26,8 @@ type fakeProvider struct {
 	streamed []bool
 	listed   int
 	authKey  string
+	// apis records which API each chat request used: responses or chat.
+	apis []string
 }
 
 func (f *fakeProvider) serve(t *testing.T) *httptest.Server {
@@ -54,6 +56,21 @@ func (f *fakeProvider) serve(t *testing.T) *httptest.Server {
 				data = append(data, map[string]string{"id": m})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+		case strings.HasSuffix(r.URL.Path, "/responses"):
+			var req struct {
+				Model  string `json:"model"`
+				Stream bool   `json:"stream"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			f.probed = append(f.probed, req.Model)
+			f.streamed = append(f.streamed, req.Stream)
+			f.apis = append(f.apis, "responses")
+			if f.broken[req.Model] {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"error":{"message":"model not available"}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"model":"`+req.Model+`","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"OK"}]}]}`)
 		case strings.HasSuffix(r.URL.Path, "/chat/completions"):
 			var req struct {
 				Model  string `json:"model"`
@@ -62,6 +79,7 @@ func (f *fakeProvider) serve(t *testing.T) *httptest.Server {
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			f.probed = append(f.probed, req.Model)
 			f.streamed = append(f.streamed, req.Stream)
+			f.apis = append(f.apis, "chat")
 			if f.broken[req.Model] {
 				w.WriteHeader(http.StatusNotFound)
 				_, _ = io.WriteString(w, `{"error":{"message":"model not available"}}`)
@@ -128,6 +146,46 @@ func TestOpenAIBaseURLFromEnv(t *testing.T) {
 		env(map[string]string{"OPENAI_API_KEY": "test-key-not-real", "OPENAI_BASE_URL": srv.URL + "/v1"}), noOllama(t))
 	if err != nil || c.Model != "gpt-4o" {
 		t.Fatalf("%v, %+v", err, c)
+	}
+}
+
+// OpenAI itself goes through the Responses API; a custom OPENAI_BASE_URL
+// through Chat Completions; ARDVANE_OPENAI_API overrides both.
+func TestOpenAIAPIChoice(t *testing.T) {
+	tests := []struct {
+		name    string
+		vars    map[string]string
+		viaOpt  bool // base URL from WithBaseURL instead of OPENAI_BASE_URL
+		wantAPI string
+	}{
+		{"default is responses", nil, true, "responses"},
+		{"env base URL means chat", map[string]string{"OPENAI_BASE_URL": "SRV"}, false, "chat"},
+		{"forced responses with env base URL", map[string]string{"OPENAI_BASE_URL": "SRV", "ARDVANE_OPENAI_API": "responses"}, false, "responses"},
+		{"forced chat", map[string]string{"ARDVANE_OPENAI_API": "chat"}, true, "chat"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeProvider{models: []string{"gpt-5-mini"}}
+			srv := f.serve(t)
+			vars := map[string]string{"OPENAI_API_KEY": "test-key-not-real"}
+			for k, v := range tt.vars {
+				vars[k] = strings.ReplaceAll(v, "SRV", srv.URL+"/v1")
+			}
+			opts := []auto.Option{env(vars), noOllama(t)}
+			if tt.viaOpt {
+				opts = append(opts, auto.WithBaseURL("openai", srv.URL+"/v1"))
+			}
+			if _, err := auto.FromEnv(context.Background(), opts...); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(f.apis, []string{tt.wantAPI}) {
+				t.Errorf("apis %v, want [%s]", f.apis, tt.wantAPI)
+			}
+		})
+	}
+	_, err := auto.FromEnv(context.Background(), env(map[string]string{"OPENAI_API_KEY": "test-key-not-real", "ARDVANE_OPENAI_API": "completions"}), noOllama(t))
+	if err == nil || !strings.Contains(err.Error(), "use responses or chat") {
+		t.Errorf("err = %v", err)
 	}
 }
 
