@@ -68,9 +68,11 @@ func Ollama() Preset {
 
 // Client talks to a Chat Completions endpoint. It is safe for concurrent use.
 type Client struct {
-	p   Preset
-	key string
-	hc  *http.Client
+	p      Preset
+	key    string
+	hc     *http.Client
+	stream bool
+	limits httpx.StreamLimits
 }
 
 var (
@@ -88,6 +90,18 @@ func WithBaseURL(u string) Option { return func(c *Client) { c.p.BaseURL = strin
 // WithHTTPClient sets the HTTP client. Use it for timeouts and transports.
 func WithHTTPClient(hc *http.Client) Option { return func(c *Client) { c.hc = hc } }
 
+// WithStreaming makes Chat read the reply as a stream (it still returns the
+// complete reply). A stream lets a stalled server be noticed in about a
+// minute (WithStreamLimits) instead of when the call's deadline runs out.
+func WithStreaming(on bool) Option { return func(c *Client) { c.stream = on } }
+
+// WithStreamLimits sets how long a streaming server may take to start
+// answering, and the longest silence once it has (defaults 30s and 60s).
+// Zero turns a limit off.
+func WithStreamLimits(start, idle time.Duration) Option {
+	return func(c *Client) { c.limits = httpx.StreamLimits{Start: start, Idle: idle} }
+}
+
 // New returns a client for preset p. The key is only checked for presence
 // (unless the preset allows none): formats change, so the first real call is
 // the only reliable check.
@@ -98,7 +112,8 @@ func New(p Preset, apiKey string, opts ...Option) (*Client, error) {
 	if strings.TrimSpace(apiKey) == "" && !p.KeyOptional {
 		return nil, fmt.Errorf("%s: API key is empty", p.Name)
 	}
-	c := &Client{p: p, key: apiKey, hc: http.DefaultClient}
+	c := &Client{p: p, key: apiKey, hc: http.DefaultClient,
+		limits: httpx.StreamLimits{Start: httpx.DefaultStartTimeout, Idle: httpx.DefaultIdleTimeout}}
 	c.p.BaseURL = strings.TrimRight(c.p.BaseURL, "/")
 	for _, o := range opts {
 		o(c)
@@ -123,20 +138,27 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Response, error
 		return llm.Response{}, &llm.Error{Provider: c.p.Name, Kind: llm.ErrInvalidRequest,
 			Message: "this server isn't known to accept JSON Schema output; use llm/structured, which falls back to its portable mode"}
 	}
-	resp, err := httpx.Do(ctx, c.hc, c.p.Name, http.MethodPost, c.p.BaseURL+"/chat/completions", c.header(), encodeRequest(req, c.p))
-	if err != nil {
-		return llm.Response{}, err
-	}
-	if resp.Status != http.StatusOK {
-		return llm.Response{}, c.decodeError(resp)
-	}
 	var w chatResponse
-	if err := json.Unmarshal(resp.Body, &w); err != nil {
-		return llm.Response{}, &llm.Error{Provider: c.p.Name, Kind: llm.ErrServer, Status: resp.Status,
-			Message: "malformed response: " + httpx.Snippet(resp.Body, 200), Err: err}
+	if c.stream {
+		var err error
+		if w, err = c.chatStream(ctx, req); err != nil {
+			return llm.Response{}, err
+		}
+	} else {
+		resp, err := httpx.Do(ctx, c.hc, c.p.Name, http.MethodPost, c.p.BaseURL+"/chat/completions", c.header(), encodeRequest(req, c.p))
+		if err != nil {
+			return llm.Response{}, err
+		}
+		if resp.Status != http.StatusOK {
+			return llm.Response{}, c.decodeError(resp)
+		}
+		if err := json.Unmarshal(resp.Body, &w); err != nil {
+			return llm.Response{}, &llm.Error{Provider: c.p.Name, Kind: llm.ErrServer, Status: resp.Status,
+				Message: "malformed response: " + httpx.Snippet(resp.Body, 200), Err: err}
+		}
 	}
 	if len(w.Choices) == 0 {
-		return llm.Response{}, &llm.Error{Provider: c.p.Name, Kind: llm.ErrServer, Status: resp.Status, Message: "response has no choices"}
+		return llm.Response{}, &llm.Error{Provider: c.p.Name, Kind: llm.ErrServer, Status: http.StatusOK, Message: "response has no choices"}
 	}
 	return decodeResponse(w, c.p.Name)
 }
@@ -175,6 +197,10 @@ type chatRequest struct {
 	MaxCompletionTokens int           `json:"max_completion_tokens,omitempty"`
 	Temperature         *float64      `json:"temperature,omitempty"`
 	ResponseFormat      *chatFormat   `json:"response_format,omitempty"`
+	Stream              bool          `json:"stream,omitempty"`
+	StreamOptions       *struct {
+		IncludeUsage bool `json:"include_usage"`
+	} `json:"stream_options,omitempty"`
 }
 
 type chatFormat struct {
@@ -224,18 +250,21 @@ type chatResponse struct {
 		Message      chatMessage `json:"message"`
 		FinishReason string      `json:"finish_reason"`
 	} `json:"choices"`
-	Usage struct {
-		PromptTokens        int `json:"prompt_tokens"`
-		CompletionTokens    int `json:"completion_tokens"`
-		PromptTokensDetails struct {
-			CachedTokens int `json:"cached_tokens"`
-		} `json:"prompt_tokens_details"`
-		CompletionTokensDetails struct {
-			ReasoningTokens int `json:"reasoning_tokens"`
-		} `json:"completion_tokens_details"`
-		// DeepSeek reports cache hits under its own name.
-		PromptCacheHitTokens int `json:"prompt_cache_hit_tokens"`
-	} `json:"usage"`
+	Usage chatUsage `json:"usage"`
+}
+
+// chatUsage is the token count of a reply (or of a stream's last chunk).
+type chatUsage struct {
+	PromptTokens        int `json:"prompt_tokens"`
+	CompletionTokens    int `json:"completion_tokens"`
+	PromptTokensDetails struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+	CompletionTokensDetails struct {
+		ReasoningTokens int `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
+	// DeepSeek reports cache hits under its own name.
+	PromptCacheHitTokens int `json:"prompt_cache_hit_tokens"`
 }
 
 // toolErrorPrefix marks failed tool results, since this wire format has no

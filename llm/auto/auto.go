@@ -259,6 +259,12 @@ func (c *config) client(p provider, key string) (llm.Client, error) {
 	if hasBase {
 		opts = append(opts, openaicompat.WithBaseURL(base))
 	}
+	if p.name == "ollama" {
+		// Streaming lets a stalled model be noticed in about a minute
+		// (ADR-0012). On only where it has been verified live (Ollama,
+		// 2026-12-26).
+		opts = append(opts, openaicompat.WithStreaming(true))
+	}
 	return openaicompat.New(preset, key, opts...)
 }
 

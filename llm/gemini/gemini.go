@@ -36,6 +36,8 @@ type Client struct {
 	key     string
 	baseURL string
 	hc      *http.Client
+	stream  bool
+	limits  httpx.StreamLimits
 }
 
 var (
@@ -52,13 +54,27 @@ func WithBaseURL(u string) Option { return func(c *Client) { c.baseURL = strings
 // WithHTTPClient sets the HTTP client. Use it for timeouts and transports.
 func WithHTTPClient(hc *http.Client) Option { return func(c *Client) { c.hc = hc } }
 
+// WithStreaming makes Chat read the reply as a stream (streamGenerateContent;
+// it still returns the complete reply). A stream lets a stalled model be
+// noticed in about a minute (WithStreamLimits) instead of when the call's
+// deadline runs out.
+func WithStreaming(on bool) Option { return func(c *Client) { c.stream = on } }
+
+// WithStreamLimits sets how long the server may take to start answering a
+// stream, and the longest silence once it has (defaults 30s and 60s). Zero
+// turns a limit off.
+func WithStreamLimits(start, idle time.Duration) Option {
+	return func(c *Client) { c.limits = httpx.StreamLimits{Start: start, Idle: idle} }
+}
+
 // New returns a client. The key is only checked for presence: Gemini has
 // changed key formats before, so prefix checks would reject valid keys.
 func New(apiKey string, opts ...Option) (*Client, error) {
 	if strings.TrimSpace(apiKey) == "" {
 		return nil, errors.New("gemini: API key is empty")
 	}
-	c := &Client{key: apiKey, baseURL: DefaultBaseURL, hc: http.DefaultClient}
+	c := &Client{key: apiKey, baseURL: DefaultBaseURL, hc: http.DefaultClient,
+		limits: httpx.StreamLimits{Start: httpx.DefaultStartTimeout, Idle: httpx.DefaultIdleTimeout}}
 	for _, o := range opts {
 		o(c)
 	}
@@ -81,6 +97,13 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Response, error
 		return llm.Response{}, err
 	}
 	model := strings.TrimPrefix(req.Model, "models/")
+	if c.stream {
+		w, err := c.chatStream(ctx, model, body)
+		if err != nil {
+			return llm.Response{}, err
+		}
+		return decodeResponse(w, model)
+	}
 	endpoint := c.baseURL + "/models/" + url.PathEscape(model) + ":generateContent"
 	resp, err := httpx.Do(ctx, c.hc, providerName, http.MethodPost, endpoint, c.header(), body)
 	if err != nil {
