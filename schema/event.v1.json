@@ -49,6 +49,7 @@
       "properties": {
         "seq": { "type": "integer", "minimum": 0 },
         "model": { "type": "string" },
+        "origin": { "type": "string", "description": "Who answered when several models can (the fallback entry); absent otherwise." },
         "stop_reason": { "enum": ["end_turn", "tool_use", "max_tokens", "refusal", "other"] },
         "usage": { "$ref": "checkpoint.v1.json#/$defs/usage" },
         "cost_usd": { "type": "number", "minimum": 0, "description": "Absent when the model has no price." },

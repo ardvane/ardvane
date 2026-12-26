@@ -34,6 +34,12 @@ const (
 type Message struct {
 	Role  Role   `json:"role"`
 	Parts []Part `json:"parts"`
+	// Origin names who produced an assistant message, when more than one
+	// model can answer in a conversation (route.Fallback sets it to the
+	// name of the entry that answered). Provider state in the message,
+	// thinking and tool-call signatures, is only valid for that origin;
+	// see WithoutProviderState.
+	Origin string `json:"origin,omitempty"`
 }
 
 // Part is one piece of a message. Exactly the field matching Type is set.
@@ -124,6 +130,28 @@ func (m Message) ToolCalls() []ToolCall {
 		}
 	}
 	return calls
+}
+
+// WithoutProviderState returns a copy of m without the state only the
+// provider that wrote it can use: thinking parts are dropped and tool-call
+// signatures cleared. Send this to a different model: providers refuse
+// signatures they didn't issue (Anthropic) or that don't match their own
+// format, while text and tool calls carry over. The copy may have no parts
+// left; callers drop such messages.
+func (m Message) WithoutProviderState() Message {
+	out := Message{Role: m.Role, Origin: m.Origin}
+	for _, p := range m.Parts {
+		switch {
+		case p.Type == PartThinking:
+			continue
+		case p.Type == PartToolCall && p.ToolCall != nil && p.ToolCall.Signature != "":
+			c := *p.ToolCall
+			c.Signature = ""
+			p.ToolCall = &c
+		}
+		out.Parts = append(out.Parts, p)
+	}
+	return out
 }
 
 // Validate checks that the part is well formed: exactly the field matching

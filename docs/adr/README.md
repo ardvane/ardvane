@@ -19,6 +19,7 @@ One file per decision: `NNNN-short-title.md`, numbered in order, never renumbere
 | [0013](0013-retry-temporary-tool-errors.md) | The harness retries temporary tool errors when repeating is safe | Accepted |
 | [0014](0014-portable-reasoning-effort.md) | One portable reasoning level, sent in each provider's own field | Accepted |
 | [0015](0015-openai-responses-adapter.md) | A Responses API adapter for OpenAI, stateless, sending reasoning items back unchanged | Accepted |
+| [0016](0016-fallback-chain.md) | A fallback chain behind one client, with each reply tagged with who wrote it | Accepted |
 
 ## Template
 

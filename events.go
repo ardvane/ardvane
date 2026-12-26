@@ -73,8 +73,11 @@ type Span struct {
 
 // LLMInfo describes a model call.
 type LLMInfo struct {
-	Seq        int            `json:"seq"`
-	Model      string         `json:"model"`
+	Seq   int    `json:"seq"`
+	Model string `json:"model"`
+	// Origin is who answered when several models can (the fallback entry,
+	// from the reply's Message.Origin); empty otherwise.
+	Origin     string         `json:"origin,omitempty"`
 	StopReason llm.StopReason `json:"stop_reason,omitempty"`
 	Usage      llm.Usage      `json:"usage"`
 	// CostUSD is nil when the model has no price.

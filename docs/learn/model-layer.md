@@ -89,6 +89,16 @@ Groq serves Responses too (beta). Its gpt-oss reasoning comes back readable (`re
 
 Ardvane's version: `llm/openai`, stateless, with each reasoning item kept whole in the thinking part's signature (ADR-0015).
 
+## Several models behind one client
+
+A **fallback chain** tries a second model when the first one fails. A **router** chooses a model up front for each request. A **cascade** tries a cheap model first and moves to a stronger one only when a check on the answer fails (FrugalGPT). These can be combined.
+
+What makes switching hard isn't choosing the model. It's the conversation. Each provider attaches state that only it can read: Anthropic thinking signatures, Gemini thought signatures, OpenAI encrypted reasoning. Sending that state to another provider is refused (Gemini fails to decode a Groq reasoning item as a signature). Dropping it isn't always enough either: Gemini 3 refuses a function call that has no signature at all, unless it carries Google's documented stand-in value. So a switch has to know who wrote each reply, strip the others' state, and fill in what the new provider requires.
+
+Which errors justify a switch: anything another provider may not share, such as an outage, rate limit, exhausted quota, bad key, retired model or a too-small context window. A request the provider calls invalid is usually the caller's bug, and switching would hide it.
+
+Ardvane's version: `route.NewFallback`, which tags each reply's `Origin`, rewrites history for each entry and passes over a failed entry for a cooldown (ADR-0016).
+
 ## Sources
 
 - Anthropic: [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs), [schema rules](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules), [List Models](https://platform.claude.com/docs/en/api/models/list)
@@ -96,5 +106,6 @@ Ardvane's version: `llm/openai`, stateless, with each reasoning item kept whole 
 - Google: [Gemini API generateContent reference](https://aistudio.google.com/api-reference/generate-content), [structured output](https://aistudio.google.com/docs/structured-output)
 - DeepSeek: [JSON mode](https://api-docs.deepseek.com/guides/json_mode)
 - OpenAI Responses: [reasoning guide](https://developers.openai.com/api/docs/guides/reasoning), [function calling](https://developers.openai.com/api/docs/guides/function-calling), [Responses reference](https://developers.openai.com/api/reference/resources/responses/methods/create), input item types in the [openai-python SDK](https://github.com/openai/openai-python/tree/main/src/openai/types/responses); Groq [Responses API](https://console.groq.com/docs/responses-api), its behaviour checked live on 2026-12-26
+- Routing and cascades: [FrugalGPT (arXiv 2305.05176)](https://arxiv.org/abs/2305.05176), [unified routing and cascading (arXiv 2410.10347)](https://arxiv.org/abs/2410.10347); Anthropic [thinking with tool use](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/tool-use); Gemini's stand-in signature behaviour checked live on 2026-12-26
 - Reasoning: Anthropic [adaptive thinking](https://platform.claude.com/docs/en/build-with-claude/thinking/adaptive) and [effort](https://platform.claude.com/docs/en/build-with-claude/effort); Google [thinking](https://aistudio.google.com/docs/thinking) and [thought signatures](https://aistudio.google.com/docs/thought-signatures); Groq [reasoning](https://console.groq.com/docs/reasoning); Groq's `reasoning` field checked live on 2026-12-26
 - Ollama: [structured outputs](https://docs.ollama.com/capabilities/structured-outputs); `/api/show` behaviour checked against a local Ollama on 2026-12-26
