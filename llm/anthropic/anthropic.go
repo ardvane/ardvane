@@ -34,6 +34,8 @@ type Client struct {
 	baseURL   string
 	hc        *http.Client
 	maxTokens int
+	stream    bool
+	limits    httpx.StreamLimits
 }
 
 var (
@@ -50,6 +52,19 @@ func WithBaseURL(u string) Option { return func(c *Client) { c.baseURL = strings
 // WithHTTPClient sets the HTTP client. Use it for timeouts and transports.
 func WithHTTPClient(hc *http.Client) Option { return func(c *Client) { c.hc = hc } }
 
+// WithStreaming makes Chat read the reply as a stream (it still returns the
+// complete reply). A stream lets a stalled model be noticed in about a
+// minute (WithStreamLimits) instead of when the call's deadline runs out;
+// the API's ping events keep a healthy stream from looking idle.
+func WithStreaming(on bool) Option { return func(c *Client) { c.stream = on } }
+
+// WithStreamLimits sets how long the API may take to start answering a
+// stream, and the longest silence once it has (defaults 30s and 60s). Zero
+// turns a limit off.
+func WithStreamLimits(start, idle time.Duration) Option {
+	return func(c *Client) { c.limits = httpx.StreamLimits{Start: start, Idle: idle} }
+}
+
 // WithDefaultMaxTokens sets the output cap used when a request has none.
 func WithDefaultMaxTokens(n int) Option { return func(c *Client) { c.maxTokens = n } }
 
@@ -59,7 +74,8 @@ func New(apiKey string, opts ...Option) (*Client, error) {
 	if strings.TrimSpace(apiKey) == "" {
 		return nil, errors.New("anthropic: API key is empty")
 	}
-	c := &Client{key: apiKey, baseURL: DefaultBaseURL, hc: http.DefaultClient, maxTokens: DefaultMaxTokens}
+	c := &Client{key: apiKey, baseURL: DefaultBaseURL, hc: http.DefaultClient, maxTokens: DefaultMaxTokens,
+		limits: httpx.StreamLimits{Start: httpx.DefaultStartTimeout, Idle: httpx.DefaultIdleTimeout}}
 	for _, o := range opts {
 		o(c)
 	}
@@ -85,6 +101,13 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Response, error
 			return llm.Response{}, &llm.Error{Provider: providerName, Kind: llm.ErrInvalidRequest, Message: err.Error()}
 		}
 		body.OutputConfig = &wireOutputConfig{Format: wireFormat{Type: "json_schema", Schema: schema}}
+	}
+	if c.stream {
+		w, err := c.chatStream(ctx, body)
+		if err != nil {
+			return llm.Response{}, err
+		}
+		return decodeResponse(w)
 	}
 	resp, err := httpx.Do(ctx, c.hc, providerName, http.MethodPost, c.baseURL+"/v1/messages", c.header(), body)
 	if err != nil {
@@ -204,6 +227,7 @@ type wireRequest struct {
 	Temperature *float64      `json:"temperature,omitempty"`
 	// OutputConfig carries structured output (Request.Output).
 	OutputConfig *wireOutputConfig `json:"output_config,omitempty"`
+	Stream       bool              `json:"stream,omitempty"`
 }
 
 type wireMessage struct {

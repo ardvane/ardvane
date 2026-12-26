@@ -5,8 +5,7 @@
 //	GEMINI_API_KEY=... go test -tags=live -v -run Live ./llm/
 //
 // Each provider runs only if its key is set (Ollama: if it's running).
-// ARDVANE_LIVE_STREAM=1 runs the same checks with streaming on, where the
-// adapter supports it (Gemini, OpenAI-compatible).
+// ARDVANE_LIVE_STREAM=1 runs the same checks with streaming on.
 // Prompts are synthetic, so free-tier keys are fine. Pick a model with
 // ARDVANE_<PROVIDER>_MODEL, otherwise one is chosen from the provider's
 // list and probed first.
@@ -51,8 +50,10 @@ func providers() []liveProvider {
 		{
 			name: "anthropic", modelEnv: "ARDVANE_ANTHROPIC_MODEL", keyEnvs: []string{"ANTHROPIC_API_KEY"},
 			prefs:     []string{"haiku", "sonnet"},
-			newClient: func(k string) (llm.Client, error) { return anthropic.New(k) },
-			bad:       func() (llm.Client, error) { return anthropic.New("invalid-key-for-test") },
+			newClient: func(k string) (llm.Client, error) { return anthropic.New(k, anthropic.WithStreaming(streamOn())) },
+			bad: func() (llm.Client, error) {
+				return anthropic.New("invalid-key-for-test", anthropic.WithStreaming(streamOn()))
+			},
 		},
 		{
 			name: "openai", modelEnv: "ARDVANE_OPENAI_MODEL", keyEnvs: []string{"OPENAI_API_KEY"},

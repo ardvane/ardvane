@@ -97,6 +97,10 @@ func TestStreamedFailures(t *testing.T) {
 	if _, err := c.Chat(context.Background(), simpleRequest()); llm.KindOf(err) != llm.ErrRateLimit {
 		t.Errorf("429: %v", err)
 	}
+	c, _ = streaming(t, 200, `{"candidates":[{"content":{"role":"model","parts":[{"text":"Half an ans"}]}}]}`)
+	if _, err := c.Chat(context.Background(), simpleRequest()); llm.KindOf(err) != llm.ErrServer || !strings.Contains(err.Error(), "ended before") {
+		t.Errorf("ended early: %v", err)
+	}
 	c, _ = streaming(t, 200, `{"candidates":[`)
 	if _, err := c.Chat(context.Background(), simpleRequest()); llm.KindOf(err) != llm.ErrServer {
 		t.Errorf("malformed: %v", err)
