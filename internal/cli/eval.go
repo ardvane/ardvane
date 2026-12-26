@@ -15,6 +15,7 @@ import (
 
 	"github.com/ardvane/ardvane"
 	"github.com/ardvane/ardvane/eval"
+	"github.com/ardvane/ardvane/llm"
 	"github.com/ardvane/ardvane/llm/auto"
 )
 
@@ -45,6 +46,7 @@ func evalCmd(ctx context.Context, args []string, env Env) int {
 	tags := fs.String("tags", "", "only scenarios with one of these comma-separated tags")
 	run := fs.String("run", "", "only scenarios whose name matches this regular expression")
 	jsonOut := fs.String("json", "", "also write the full report, with every trial's calls, to this file")
+	effort := fs.String("effort", "", "reasoning level: "+efforts()+" (default: the provider's)")
 	pause := fs.Duration("pause", 0, "wait between trials, for providers with per-minute limits")
 	regrade := fs.String("regrade", "", "don't run anything: check the trials in this saved --json report again against the scenarios' current expectations")
 	if err := fs.Parse(args); err != nil {
@@ -55,6 +57,10 @@ func evalCmd(ctx context.Context, args []string, env Env) int {
 	}
 	if *trials <= 0 || *pause < 0 {
 		fmt.Fprintln(env.Stderr, "ardvane: --trials must be positive and --pause not negative")
+		return exitUsage
+	}
+	if !llm.Effort(*effort).Valid() {
+		fmt.Fprintf(env.Stderr, "ardvane: --effort must be one of %s\n", efforts())
 		return exitUsage
 	}
 	suite, err := loadScenarios(env.Dir, fs.Args())
@@ -101,7 +107,7 @@ func evalCmd(ctx context.Context, args []string, env Env) int {
 	fmt.Fprintf(env.Stderr, "ardvane eval: %d scenarios x %d trials with %s / %s\n", len(suite), *trials, choice.Provider, choice.Model)
 
 	r := eval.Runner{
-		Client: choice.Client, Model: choice.Model, Trials: *trials, Pause: *pause,
+		Client: choice.Client, Model: choice.Model, Effort: llm.Effort(*effort), Trials: *trials, Pause: *pause,
 		Options: []ardvane.Option{ardvane.WithRetry(retryPolicy())},
 		OnTrial: func(name string, i int, t eval.Trial) {
 			mark := "pass"
@@ -123,6 +129,7 @@ func evalCmd(ctx context.Context, args []string, env Env) int {
 		return exitFailed
 	}
 	rep := eval.NewReport(choice.Provider, choice.Model, *trials, results)
+	rep.Effort = r.Effort
 	if err := rep.WriteText(env.Stdout); err != nil {
 		fmt.Fprintf(env.Stderr, "ardvane: %v\n", err)
 		return exitFailed
@@ -228,6 +235,7 @@ func regradeReport(env Env, path string, suite []eval.Scenario, jsonOut string) 
 		return exitFailed
 	}
 	rep := eval.NewReport(old.Provider, old.Model, old.Trials, results)
+	rep.Effort = old.Effort
 	fmt.Fprintf(env.Stderr, "ardvane eval: regraded %s (%s / %s) against the current scenarios; nothing was run\n", path, old.Provider, old.Model)
 	if err := rep.WriteText(env.Stdout); err != nil {
 		fmt.Fprintf(env.Stderr, "ardvane: %v\n", err)
@@ -243,4 +251,13 @@ func regradeReport(env Env, path string, suite []eval.Scenario, jsonOut string) 
 		return exitFailed
 	}
 	return exitOK
+}
+
+// efforts lists the valid --effort values.
+func efforts() string {
+	var names []string
+	for _, e := range llm.Efforts() {
+		names = append(names, string(e))
+	}
+	return strings.Join(names, ", ")
 }

@@ -253,6 +253,7 @@ func TestRunSpecValidation(t *testing.T) {
 		"no input":       {Model: "m"},
 		"both inputs":    {Model: "m", Input: "x", Messages: []llm.Message{llm.UserText("y")}},
 		"negative max":   {Model: "m", Input: "x", MaxTokens: -1},
+		"unknown effort": {Model: "m", Input: "x", Effort: "extreme"},
 		"starts wrong":   {Model: "m", Messages: []llm.Message{{Role: llm.RoleAssistant, Parts: []llm.Part{llm.TextPart("x")}}}},
 		"ends assistant": {Model: "m", Messages: []llm.Message{llm.UserText("x"), {Role: llm.RoleAssistant, Parts: []llm.Part{call("c1", "charge", `{}`)}}}},
 	}
@@ -1085,5 +1086,47 @@ func TestFailureThatCannotBeStoredIsLogged(t *testing.T) {
 	}
 	if l := logs.String(); !strings.Contains(l, "run failed") || !strings.Contains(l, "could not store run failure") {
 		t.Errorf("log = %s", l)
+	}
+}
+
+// The run's effort goes on every model call, and a resumed run keeps it.
+func TestEffortIsSentOnEveryCallAndSurvivesResume(t *testing.T) {
+	store := &crashingStore{Store: memstore.New(), failAt: 3}
+	ct := newCounterTools(t)
+	first := llmtest.NewScripted(llmtest.Reply(call("c1", "charge", `{"amount":100}`)))
+	st, err := newEngine(t, first, store).Run(context.Background(),
+		ardvane.RunSpec{Model: "m", Input: "pay", Tools: ct.src, Effort: llm.EffortLow})
+	if err == nil {
+		t.Fatal("expected the simulated crash")
+	}
+	if cp := load(t, store, st.RunID); cp.State.Effort != llm.EffortLow {
+		t.Errorf("checkpoint effort %q", cp.State.Effort)
+	}
+	store.failAt = 0
+	second := llmtest.NewScripted(text("Paid."))
+	if _, err := newEngine(t, second, store).Resume(context.Background(), st.RunID, ct.src); err != nil {
+		t.Fatal(err)
+	}
+	for i, req := range append(first.Requests(), second.Requests()...) {
+		if req.Effort != llm.EffortLow {
+			t.Errorf("request %d effort %q", i, req.Effort)
+		}
+	}
+	if n := len(first.Requests()) + len(second.Requests()); n != 2 {
+		t.Errorf("%d model calls, want 2", n)
+	}
+}
+
+// An unknown effort is refused before the run starts, not at its first
+// model call.
+func TestUnknownEffortIsRefusedUpFront(t *testing.T) {
+	client := llmtest.NewScripted(text("never"))
+	store := memstore.New()
+	_, err := newEngine(t, client, store).Run(context.Background(), ardvane.RunSpec{Model: "m", Input: "x", Effort: "extreme", RunID: "r1"})
+	if err == nil || !strings.Contains(err.Error(), "invalid RunSpec") || !strings.Contains(err.Error(), `effort "extreme"`) {
+		t.Errorf("err = %v", err)
+	}
+	if len(client.Requests()) != 0 {
+		t.Error("the model was called")
 	}
 }

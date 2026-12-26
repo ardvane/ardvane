@@ -11,7 +11,9 @@ import (
 func (c *Client) NativeOutput(string) bool { return true }
 
 type wireOutputConfig struct {
-	Format wireFormat `json:"format"`
+	Format *wireFormat `json:"format,omitempty"`
+	// Effort is Request.Effort, except EffortNone (see encodeRequest).
+	Effort string `json:"effort,omitempty"`
 }
 
 type wireFormat struct {

@@ -40,8 +40,9 @@ type fakeModel struct {
 }
 
 type chatReq struct {
-	Model    string `json:"model"`
-	Messages []struct {
+	Model           string `json:"model"`
+	ReasoningEffort string `json:"reasoning_effort"`
+	Messages        []struct {
 		Role       string `json:"role"`
 		Content    any    `json:"content"`
 		ToolCallID string `json:"tool_call_id"`

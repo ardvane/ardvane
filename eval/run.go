@@ -26,6 +26,8 @@ const DefaultTrials = 3
 type Runner struct {
 	Client llm.Client
 	Model  string
+	// Effort is the reasoning level of every trial (see llm.Effort).
+	Effort llm.Effort
 	// Trials is k: how many times each scenario runs (default
 	// DefaultTrials).
 	Trials int
@@ -177,7 +179,7 @@ func (r Runner) trial(ctx context.Context, sc Scenario) Trial {
 	}
 	start := time.Now()
 	st, runErr := engine.Run(ctx, ardvane.RunSpec{
-		Model: r.Model, System: sc.System, Input: sc.Input, Tools: src,
+		Model: r.Model, Effort: r.Effort, System: sc.System, Input: sc.Input, Tools: src,
 		PlanPrompt: sc.PlanPrompt, ReportPrompt: sc.ReportPrompt,
 	})
 	t := Trial{

@@ -92,6 +92,7 @@ func TestEvalCommandLineErrors(t *testing.T) {
 	}{
 		{[]string{"--trials", "0"}, exitUsage, "--trials must be positive"},
 		{[]string{"--pause", "-1s"}, exitUsage, "--pause"},
+		{[]string{"--effort", "xhigh"}, exitUsage, "--effort must be one of none, low, medium, high, max"},
 		{[]string{"--nope"}, exitUsage, "flag provided but not defined"},
 		{[]string{"--tags", "nosuchtag"}, exitUsage, "no scenario has the tags"},
 		{[]string{"--run", "("}, exitUsage, "--run:"},
@@ -147,5 +148,27 @@ func TestEvalRegradeRunsNothing(t *testing.T) {
 	write(t, h.dir, "other.json", `{"schema_version":1,"name":"other","input":"x","expect":{}}`)
 	if code, _, errOut := h.run(context.Background(), "eval", "--regrade", "first.json", "other.json"); code != exitFailed || !strings.Contains(errOut, "no scenario named") {
 		t.Errorf("unknown scenario: exit %d %s", code, errOut)
+	}
+}
+
+// --effort reaches every model call and is named in the report, which keeps
+// it when regraded.
+func TestEvalEffort(t *testing.T) {
+	h := evalHarness(t)
+	code, out, errOut := h.run(context.Background(), "eval", "--trials", "1", "--effort", "low", "--json", "low.json", "evals/a.json")
+	if code != exitOK {
+		t.Fatalf("exit %d\n%s", code, errOut)
+	}
+	chats := h.model.chats()
+	for i, c := range chats {
+		if c.ReasoningEffort != "low" {
+			t.Errorf("chat %d reasoning_effort %q", i, c.ReasoningEffort)
+		}
+	}
+	if len(chats) == 0 || !strings.Contains(out, "effort low") {
+		t.Errorf("%d chats; report:\n%s", len(chats), out)
+	}
+	if _, out, _ := h.run(context.Background(), "eval", "--regrade", "low.json", "evals/a.json"); !strings.Contains(out, "effort low") {
+		t.Errorf("regraded report lost the effort:\n%s", out)
 	}
 }
