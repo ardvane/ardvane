@@ -20,8 +20,10 @@ A stalled provider call is noticed only when the call's deadline runs out. With 
 - **The adapters assemble the stream into the same wire response the non-streamed path decodes,** so tool-call parsing, thought signatures, usage and stop reasons share one tested decoder:
   - **OpenAI-compatible:** `stream: true` plus `include_usage`; deltas are joined and tool calls rebuilt by index.
   - **Gemini:** `streamGenerateContent?alt=sse`; parts are kept exactly as received, so signatures are preserved, and the last usage totals win.
+  - **Anthropic:** `stream: true`; `message_start` gives input usage, each content block is rebuilt from its deltas (text, partial tool-input JSON, thinking and its signature), `message_delta` gives the stop reason and cumulative usage, `ping` keeps the stream alive, and an `error` event is mapped like the same HTTP error. Unknown event types are ignored, as the API's versioning policy asks.
+- **A stream that ends cleanly before the reply does is a retryable error,** never a short reply. A reply is complete only when the provider says so: `message_stop` (Anthropic), a finish reason (OpenAI-compatible), a `finishReason` or a blocked prompt (Gemini). Without this rule, a dropped connection could pass off half an answer, or a tool call missing its input, as finished.
 - **Streaming is off by default per adapter** (`WithStreaming`, `WithStreamLimits`). It's turned on for a provider (in `auto` and so the CLI) only after it has been seen working live against that provider.
-- **Anthropic streaming follows in its own change.** It can only be checked against the docs until a key is available.
+- **Anthropic streaming is written from the docs' own example streams.** It stays off in `auto` until it can be checked live with a key.
 
 ## Consequences
 - A stall mid-reply fails in about a minute instead of up to 30. A server that never starts answering fails in 30 seconds.
@@ -39,7 +41,8 @@ A stalled provider call is noticed only when the call's deadline runs out. With 
   - tool calls arriving in pieces, interleaved and out of order;
   - signatures surviving the next turn;
   - error statuses, errors mid-stream, malformed events, blocked prompts, truncation, stalls.
-- **Mutation checks:** 24/24.
+- **Anthropic stream tests** use the docs' examples (text with pings, thinking with its signature, a tool call with partial JSON input) plus: two tools, repeated `message_delta`, error events, out-of-order or orphaned blocks, malformed events, streams that end early, max_tokens, pings keeping a long stream alive, and a stall.
+- **Mutation checks:** 24/24 for the first two adapters; 17/18 for Anthropic and the ended-early rule. The one survivor was equivalent code, and was removed.
 - **Live, Ollama (llama3.2, 2026-12-26):** the live conformance tests pass with streaming on (`ARDVANE_LIVE_STREAM=1`): a plain reply with usage reported (Ollama honours `include_usage`), a full tool loop across two turns, and the unknown-model error. Streaming is now on for Ollama in `auto`, and so in the CLI.
 - **Live, Gemini:** pending the free-tier quota; streaming stays off for Gemini in `auto` until it passes.
 

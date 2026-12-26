@@ -57,5 +57,11 @@ func (c *Client) chatStream(ctx context.Context, model string, body wireRequest)
 	if resp.Status != http.StatusOK {
 		return wireResponse{}, decodeError(resp)
 	}
+	if w.PromptFeedback.BlockReason == "" && (len(w.Candidates) == 0 || w.Candidates[0].FinishReason == "") {
+		// The connection ended cleanly but the reply didn't: using the
+		// partial reply would mean half an answer.
+		return wireResponse{}, &llm.Error{Provider: providerName, Kind: llm.ErrServer, Status: http.StatusOK,
+			Message: "the stream ended before the reply was complete"}
+	}
 	return w, nil
 }

@@ -140,6 +140,7 @@ func TestStreamedFailures(t *testing.T) {
 		"error event":  {`{"choices":[{"index":0,"delta":{"content":"par"}}]}`, `{"error":{"message":"overloaded mid-reply"}}`},
 		"malformed":    {`{"choices":[`},
 		"no choices":   {`{"usage":{"prompt_tokens":1}}`},
+		"ended early":  {`{"choices":[{"index":0,"delta":{"content":"Half an ans"}}]}`},
 		"empty stream": {},
 	} {
 		c, _ := streaming(t, OpenAI(), 200, events...)

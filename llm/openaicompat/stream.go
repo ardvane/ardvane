@@ -110,6 +110,13 @@ func (c *Client) chatStream(ctx context.Context, req llm.Request) (chatResponse,
 	if !gotChoice {
 		return w, nil // decoded as "no choices"
 	}
+	if finish == "" {
+		// The connection ended cleanly but the reply didn't: using the
+		// partial reply would mean half an answer or a tool call missing
+		// its arguments.
+		return chatResponse{}, &llm.Error{Provider: c.p.Name, Kind: llm.ErrServer, Status: http.StatusOK,
+			Message: "the stream ended before the reply was complete"}
+	}
 	msg := chatMessage{Role: "assistant", ReasoningContent: reasoning.String()}
 	if sawText {
 		s := content.String()
