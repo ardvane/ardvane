@@ -40,7 +40,8 @@ A stalled provider call is noticed only when the call's deadline runs out. With 
   - signatures surviving the next turn;
   - error statuses, errors mid-stream, malformed events, blocked prompts, truncation, stalls.
 - **Mutation checks:** 24/24.
-- **Live:** Gemini and Ollama results are added before streaming is turned on for them.
+- **Live, Ollama (llama3.2, 2026-12-26):** the live conformance tests pass with streaming on (`ARDVANE_LIVE_STREAM=1`): a plain reply with usage reported (Ollama honours `include_usage`), a full tool loop across two turns, and the unknown-model error. Streaming is now on for Ollama in `auto`, and so in the CLI.
+- **Live, Gemini:** pending the free-tier quota; streaming stays off for Gemini in `auto` until it passes.
 
 ## Revisit when
 - A provider sends nothing during long thinking **and** offers a keep-alive option: turn it on, and bound the thinking phase too.

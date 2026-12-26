@@ -5,6 +5,8 @@
 //	GEMINI_API_KEY=... go test -tags=live -v -run Live ./llm/
 //
 // Each provider runs only if its key is set (Ollama: if it's running).
+// ARDVANE_LIVE_STREAM=1 runs the same checks with streaming on, where the
+// adapter supports it (Gemini, OpenAI-compatible).
 // Prompts are synthetic, so free-tier keys are fine. Pick a model with
 // ARDVANE_<PROVIDER>_MODEL, otherwise one is chosen from the provider's
 // list and probed first.
@@ -41,8 +43,10 @@ func providers() []liveProvider {
 		{
 			name: "gemini", modelEnv: "ARDVANE_GEMINI_MODEL", keyEnvs: []string{"GEMINI_API_KEY", "GOOGLE_API_KEY"},
 			prefs:     []string{"gemini-flash-lite-latest", "flash-lite", "flash"},
-			newClient: func(k string) (llm.Client, error) { return gemini.New(k) },
-			bad:       func() (llm.Client, error) { return gemini.New("invalid-key-for-test") },
+			newClient: func(k string) (llm.Client, error) { return gemini.New(k, gemini.WithStreaming(streamOn())) },
+			bad: func() (llm.Client, error) {
+				return gemini.New("invalid-key-for-test", gemini.WithStreaming(streamOn()))
+			},
 		},
 		{
 			name: "anthropic", modelEnv: "ARDVANE_ANTHROPIC_MODEL", keyEnvs: []string{"ANTHROPIC_API_KEY"},
@@ -53,20 +57,28 @@ func providers() []liveProvider {
 		{
 			name: "openai", modelEnv: "ARDVANE_OPENAI_MODEL", keyEnvs: []string{"OPENAI_API_KEY"},
 			prefs:     []string{"mini"},
-			newClient: func(k string) (llm.Client, error) { return openaicompat.New(openaicompat.OpenAI(), k) },
-			bad:       func() (llm.Client, error) { return openaicompat.New(openaicompat.OpenAI(), "invalid-key-for-test") },
+			newClient: func(k string) (llm.Client, error) { return openaicompat.New(openaicompat.OpenAI(), k, compatStream()) },
+			bad: func() (llm.Client, error) {
+				return openaicompat.New(openaicompat.OpenAI(), "invalid-key-for-test", compatStream())
+			},
 		},
 		{
 			name: "deepseek", modelEnv: "ARDVANE_DEEPSEEK_MODEL", keyEnvs: []string{"DEEPSEEK_API_KEY"},
-			prefs:     []string{"deepseek-flash", "flash", "deepseek-chat"},
-			newClient: func(k string) (llm.Client, error) { return openaicompat.New(openaicompat.DeepSeek(), k) },
-			bad:       func() (llm.Client, error) { return openaicompat.New(openaicompat.DeepSeek(), "invalid-key-for-test") },
+			prefs: []string{"deepseek-flash", "flash", "deepseek-chat"},
+			newClient: func(k string) (llm.Client, error) {
+				return openaicompat.New(openaicompat.DeepSeek(), k, compatStream())
+			},
+			bad: func() (llm.Client, error) {
+				return openaicompat.New(openaicompat.DeepSeek(), "invalid-key-for-test", compatStream())
+			},
 		},
 		{
 			name: "qwen", modelEnv: "ARDVANE_QWEN_MODEL", keyEnvs: []string{"DASHSCOPE_API_KEY"},
 			prefs:     []string{"qwen-plus", "qwen-flash", "qwen"},
-			newClient: func(k string) (llm.Client, error) { return openaicompat.New(openaicompat.Qwen(), k) },
-			bad:       func() (llm.Client, error) { return openaicompat.New(openaicompat.Qwen(), "invalid-key-for-test") },
+			newClient: func(k string) (llm.Client, error) { return openaicompat.New(openaicompat.Qwen(), k, compatStream()) },
+			bad: func() (llm.Client, error) {
+				return openaicompat.New(openaicompat.Qwen(), "invalid-key-for-test", compatStream())
+			},
 		},
 		{
 			// Local only: ":cloud" models are never chosen (they send data off the machine).
@@ -80,11 +92,15 @@ func providers() []liveProvider {
 					return nil, nil
 				}
 				resp.Body.Close()
-				return openaicompat.New(openaicompat.Ollama(), "")
+				return openaicompat.New(openaicompat.Ollama(), "", compatStream())
 			},
 		},
 	}
 }
+
+func streamOn() bool { return os.Getenv("ARDVANE_LIVE_STREAM") == "1" }
+
+func compatStream() openaicompat.Option { return openaicompat.WithStreaming(streamOn()) }
 
 func (p liveProvider) client(t *testing.T) llm.Client {
 	t.Helper()

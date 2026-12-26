@@ -22,8 +22,10 @@ type fakeProvider struct {
 	noTools map[string]bool // models Ollama's /api/show reports without tools
 	mu      sync.Mutex
 	probed  []string
-	listed  int
-	authKey string
+	// streamed says, per chat request, whether it asked for a stream.
+	streamed []bool
+	listed   int
+	authKey  string
 }
 
 func (f *fakeProvider) serve(t *testing.T) *httptest.Server {
@@ -54,13 +56,19 @@ func (f *fakeProvider) serve(t *testing.T) *httptest.Server {
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
 		case strings.HasSuffix(r.URL.Path, "/chat/completions"):
 			var req struct {
-				Model string `json:"model"`
+				Model  string `json:"model"`
+				Stream bool   `json:"stream"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			f.probed = append(f.probed, req.Model)
+			f.streamed = append(f.streamed, req.Stream)
 			if f.broken[req.Model] {
 				w.WriteHeader(http.StatusNotFound)
 				_, _ = io.WriteString(w, `{"error":{"message":"model not available"}}`)
+				return
+			}
+			if req.Stream {
+				_, _ = io.WriteString(w, `data: {"model":"`+req.Model+`","choices":[{"index":0,"delta":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
 				return
 			}
 			_, _ = io.WriteString(w, `{"model":"`+req.Model+`","choices":[{"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{}}`)
@@ -247,5 +255,25 @@ func TestModelsWithoutToolsAreSkipped(t *testing.T) {
 	_, err = auto.FromEnv(context.Background(), env(nil), auto.WithBaseURL("ollama", srv2.URL))
 	if err == nil || !strings.Contains(err.Error(), "no ollama model supports tools") || !strings.Contains(err.Error(), "deepseek-r1:latest doesn't support tools") || len(f2.probed) != 0 {
 		t.Errorf("err %v, probed %v", err, f2.probed)
+	}
+}
+
+// Ollama is streamed (verified live); the cloud providers are not yet.
+func TestOllamaIsStreamedOthersAreNot(t *testing.T) {
+	f := &fakeProvider{models: []string{"llama3.2:latest"}}
+	srv := f.serve(t)
+	if _, err := auto.FromEnv(context.Background(), env(nil), auto.WithBaseURL("ollama", srv.URL)); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.streamed) == 0 || !f.streamed[0] {
+		t.Errorf("ollama probe streamed=%v", f.streamed)
+	}
+	g := &fakeProvider{models: []string{"gpt-x"}}
+	srv2 := g.serve(t)
+	if _, err := auto.FromEnv(context.Background(), env(map[string]string{"OPENAI_API_KEY": "test-key-not-real"}), auto.WithBaseURL("openai", srv2.URL), noOllama(t)); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.streamed) == 0 || g.streamed[0] {
+		t.Errorf("openai probe streamed=%v", g.streamed)
 	}
 }
