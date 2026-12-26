@@ -183,7 +183,7 @@ func (r *run) listTools(ctx context.Context) error {
 func (r *run) modelStep(ctx context.Context) (llm.Response, error) {
 	req := llm.Request{
 		Model: r.st.Model, System: r.st.System, Messages: r.st.Messages,
-		Tools: r.llmTools, MaxTokens: r.st.MaxTokens,
+		Tools: r.llmTools, MaxTokens: r.st.MaxTokens, Effort: r.st.Effort,
 	}
 	fp, err := llmFingerprint(req)
 	if err != nil {

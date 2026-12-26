@@ -111,6 +111,8 @@ func TestRequestValidate(t *testing.T) {
 		{"no model", func(r *Request) { r.Model = "" }, "no model"},
 		{"no messages", func(r *Request) { r.Messages = nil }, "no messages"},
 		{"negative max tokens", func(r *Request) { r.MaxTokens = -1 }, "must not be negative"},
+		{"effort", func(r *Request) { r.Effort = EffortMax }, ""},
+		{"unknown effort", func(r *Request) { r.Effort = "xhigh" }, `effort "xhigh" must be one of [none low medium high max]`},
 		{"tool without name", func(r *Request) { r.Tools[0].Name = "" }, "empty name"},
 		{"duplicate tool", func(r *Request) { r.Tools = append(r.Tools, r.Tools[0]) }, "duplicate tool"},
 		{"tool schema not object", func(r *Request) { r.Tools[0].InputSchema = json.RawMessage(`"string"`) }, "must be a JSON object"},

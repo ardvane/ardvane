@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 )
 
 // Client sends one request to a model and returns its complete reply.
@@ -39,6 +40,40 @@ type Request struct {
 	// request. Use package llm/structured, which works on every provider
 	// and validates the reply either way.
 	Output *OutputFormat `json:"output,omitempty"`
+	// Effort sets how much the model reasons before and while answering.
+	// Empty leaves the provider's default for the model.
+	Effort Effort `json:"effort,omitempty"`
+}
+
+// Effort is a portable reasoning level. Each adapter sends it in its
+// provider's own field: Anthropic output_config.effort, Gemini
+// thinkingLevel (thinkingBudget on Gemini 2.5), OpenAI-compatible
+// reasoning_effort. Models support different levels, and a provider may
+// refuse one (ErrInvalidRequest): many models can't stop reasoning, and
+// some have no EffortMax.
+type Effort string
+
+const (
+	// EffortNone asks for no reasoning phase, or the least the model
+	// allows.
+	EffortNone   Effort = "none"
+	EffortLow    Effort = "low"
+	EffortMedium Effort = "medium"
+	EffortHigh   Effort = "high"
+	// EffortMax asks for the most reasoning the model offers. Give it room:
+	// reasoning counts against MaxTokens.
+	EffortMax Effort = "max"
+)
+
+// Efforts lists the valid Effort values, lowest first.
+func Efforts() []Effort {
+	return []Effort{EffortNone, EffortLow, EffortMedium, EffortHigh, EffortMax}
+}
+
+// Valid reports whether e is empty (the provider's default) or one of
+// Efforts.
+func (e Effort) Valid() bool {
+	return e == "" || slices.Contains(Efforts(), e)
 }
 
 // OutputFormat is a JSON Schema the reply must follow.
@@ -115,6 +150,9 @@ func (r Request) Validate() error {
 	}
 	if r.MaxTokens < 0 {
 		return fmt.Errorf("max_tokens must not be negative")
+	}
+	if !r.Effort.Valid() {
+		return fmt.Errorf("effort %q must be one of %v, or empty", r.Effort, Efforts())
 	}
 	if o := r.Output; o != nil {
 		if !validOutputName(o.Name) {

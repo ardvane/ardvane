@@ -7,6 +7,7 @@
 package openaicompat
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -59,6 +60,13 @@ func DeepSeek() Preset {
 // (international region; use WithBaseURL for others).
 func Qwen() Preset {
 	return Preset{Name: "qwen", BaseURL: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"}
+}
+
+// Groq is api.groq.com's OpenAI-compatible endpoint. Its reasoning models
+// return their reasoning in "reasoning", which is read like
+// reasoning_content.
+func Groq() Preset {
+	return Preset{Name: "groq", BaseURL: "https://api.groq.com/openai/v1"}
 }
 
 // Ollama is a local Ollama server on its default port.
@@ -197,8 +205,12 @@ type chatRequest struct {
 	MaxCompletionTokens int           `json:"max_completion_tokens,omitempty"`
 	Temperature         *float64      `json:"temperature,omitempty"`
 	ResponseFormat      *chatFormat   `json:"response_format,omitempty"`
-	Stream              bool          `json:"stream,omitempty"`
-	StreamOptions       *struct {
+	// ReasoningEffort is Request.Effort as is: OpenAI takes every level;
+	// other servers take fewer (Groq's gpt-oss models only low, medium and
+	// high) and refuse the rest.
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	Stream          bool   `json:"stream,omitempty"`
+	StreamOptions   *struct {
 		IncludeUsage bool `json:"include_usage"`
 	} `json:"stream_options,omitempty"`
 }
@@ -222,6 +234,8 @@ type chatMessage struct {
 	ToolCalls        []chatToolCall `json:"tool_calls,omitempty"`
 	ToolCallID       string         `json:"tool_call_id,omitempty"`
 	ReasoningContent string         `json:"reasoning_content,omitempty"`
+	// Reasoning is where Groq returns reasoning; it is only read.
+	Reasoning string `json:"reasoning,omitempty"`
 }
 
 type chatToolCall struct {
@@ -272,7 +286,7 @@ type chatUsage struct {
 const toolErrorPrefix = "Tool error: "
 
 func encodeRequest(req llm.Request, p Preset) chatRequest {
-	w := chatRequest{Model: req.Model, Temperature: req.Temperature}
+	w := chatRequest{Model: req.Model, Temperature: req.Temperature, ReasoningEffort: string(req.Effort)}
 	if p.MaxCompletionTokens {
 		w.MaxCompletionTokens = req.MaxTokens
 	} else {
@@ -341,7 +355,7 @@ func argumentsText(c llm.ToolCall) string {
 func decodeResponse(w chatResponse, provider string) (llm.Response, error) {
 	choice := w.Choices[0]
 	msg := llm.Message{Role: llm.RoleAssistant}
-	if r := choice.Message.ReasoningContent; r != "" {
+	if r := cmp.Or(choice.Message.ReasoningContent, choice.Message.Reasoning); r != "" {
 		msg.Parts = append(msg.Parts, llm.ThinkingPart(llm.Thinking{Text: r}))
 	}
 	if choice.Message.Content != nil && *choice.Message.Content != "" {

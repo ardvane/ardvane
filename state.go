@@ -67,6 +67,8 @@ type State struct {
 	Messages  []llm.Message `json:"messages"`
 	MaxTurns  int           `json:"max_turns"`
 	MaxTokens int           `json:"max_tokens,omitempty"`
+	// Effort is the reasoning level sent on every model call.
+	Effort llm.Effort `json:"effort,omitempty"`
 	// Turns counts model calls.
 	Turns int `json:"turns"`
 	// Seq counts every model and tool call so far; it is the journal

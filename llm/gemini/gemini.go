@@ -212,6 +212,57 @@ type generationConfig struct {
 	// responseSchema takes an OpenAPI subset.
 	ResponseMIMEType   string          `json:"responseMimeType,omitempty"`
 	ResponseJSONSchema json.RawMessage `json:"responseJsonSchema,omitempty"`
+	ThinkingConfig     *thinkingConfig `json:"thinkingConfig,omitempty"`
+}
+
+// thinkingConfig carries Request.Effort: thinkingLevel on Gemini 3 and
+// later, thinkingBudget (tokens) on Gemini 2.5, which has no levels.
+// Sending both is refused, so exactly one is set.
+type thinkingConfig struct {
+	ThinkingLevel  string `json:"thinkingLevel,omitempty"`
+	ThinkingBudget *int   `json:"thinkingBudget,omitempty"`
+}
+
+// thinkingLevel maps an effort to a Gemini 3+ level. Not every model has
+// every level (Flash-Lite has no xhigh, some Pro models no minimal); the
+// API refuses a level the model lacks.
+func thinkingLevel(e llm.Effort) string {
+	switch e {
+	case llm.EffortNone:
+		return "minimal"
+	case llm.EffortMax:
+		return "xhigh"
+	default:
+		return string(e) // low, medium, high
+	}
+}
+
+// thinkingBudget maps an effort to a Gemini 2.5 token budget. 24576 is the
+// most Flash and Flash-Lite accept; Pro can't turn thinking off (0).
+func thinkingBudget(e llm.Effort) int {
+	switch e {
+	case llm.EffortLow:
+		return 1024
+	case llm.EffortMedium:
+		return 8192
+	case llm.EffortHigh:
+		return 16384
+	case llm.EffortMax:
+		return 24576
+	default:
+		return 0 // EffortNone
+	}
+}
+
+func thinkingFor(model string, e llm.Effort) *thinkingConfig {
+	if e == "" {
+		return nil
+	}
+	if strings.HasPrefix(strings.TrimPrefix(model, "models/"), "gemini-2.") {
+		b := thinkingBudget(e)
+		return &thinkingConfig{ThinkingBudget: &b}
+	}
+	return &thinkingConfig{ThinkingLevel: thinkingLevel(e)}
 }
 
 type wireResponse struct {
@@ -236,8 +287,9 @@ func encodeRequest(req llm.Request) (wireRequest, error) {
 	if req.System != "" {
 		w.SystemInstruction = &wireContent{Parts: []wirePart{{Text: ptr(req.System)}}}
 	}
-	if req.MaxTokens > 0 || req.Temperature != nil || req.Output != nil {
-		w.GenerationConfig = &generationConfig{MaxOutputTokens: req.MaxTokens, Temperature: req.Temperature}
+	if req.MaxTokens > 0 || req.Temperature != nil || req.Output != nil || req.Effort != "" {
+		w.GenerationConfig = &generationConfig{MaxOutputTokens: req.MaxTokens, Temperature: req.Temperature,
+			ThinkingConfig: thinkingFor(req.Model, req.Effort)}
 	}
 	if req.Output != nil {
 		schema, err := outputSchema(req.Output.Schema)

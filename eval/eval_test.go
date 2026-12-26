@@ -496,6 +496,46 @@ func TestStagesReachTheEngine(t *testing.T) {
 	}
 }
 
+func TestEffortReachesEveryCall(t *testing.T) {
+	sc := Scenario{SchemaVersion: 1, Name: "plain", Input: "Hi.", Expect: Expect{OutputContains: []string{"hello"}}}
+	client := llmtest.NewScripted(reply(text("hello")), reply(text("hello")))
+	results, err := Runner{Client: client, Model: "m", Trials: 2, Effort: llm.EffortHigh}.Run(context.Background(), []Scenario{sc})
+	if err != nil || results[0].Successes() != 2 {
+		t.Fatalf("%v %+v", err, results)
+	}
+	for i, req := range client.Requests() {
+		if req.Effort != llm.EffortHigh {
+			t.Errorf("request %d effort %q", i, req.Effort)
+		}
+	}
+}
+
+func TestReportShowsEffortAndThinkingTokens(t *testing.T) {
+	results := []Result{{Scenario: "a", Trials: []Trial{
+		{Pass: true, Usage: llm.Usage{InputTokens: 100, OutputTokens: 60, ThinkingTokens: 40}},
+		{Pass: true, Usage: llm.Usage{InputTokens: 100, OutputTokens: 20}},
+	}}}
+	rep := NewReport("groq", "m", 2, results)
+	rep.Effort = llm.EffortHigh
+	if !near(rep.Summary.MeanThinkingTokens, 20) {
+		t.Errorf("mean thinking tokens %v", rep.Summary.MeanThinkingTokens)
+	}
+	var txt bytes.Buffer
+	if err := rep.WriteText(&txt); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"groq / m, effort high", "140 tokens (20 thinking) per trial"} {
+		if !strings.Contains(txt.String(), want) {
+			t.Errorf("text report lacks %q:\n%s", want, txt.String())
+		}
+	}
+	// Without thinking tokens the summary doesn't mention them.
+	txt.Reset()
+	if err := NewReport("groq", "m", 2, results[:0]).WriteText(&txt); err != nil || strings.Contains(txt.String(), "thinking") || strings.Contains(txt.String(), "effort") {
+		t.Errorf("%v\n%s", err, txt.String())
+	}
+}
+
 func TestReportByTag(t *testing.T) {
 	results := []Result{
 		{Scenario: "a", Tags: []string{"approvals", "safety"}, Trials: []Trial{{Pass: true}, {Pass: true}}},

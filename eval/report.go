@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
+
+	"github.com/ardvane/ardvane/llm"
 )
 
 // PassHatK estimates pass^k, the chance that k tries in a row all succeed,
@@ -45,11 +47,14 @@ func choose(n, k int) float64 {
 // Report is a whole evaluation: which model, how many trials, every
 // result.
 type Report struct {
-	Provider string   `json:"provider,omitempty"`
-	Model    string   `json:"model"`
-	Trials   int      `json:"trials"`
-	Results  []Result `json:"results"`
-	Summary  Summary  `json:"summary"`
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model"`
+	// Effort is the reasoning level the trials ran at (Runner.Effort);
+	// empty is the provider's default.
+	Effort  llm.Effort `json:"effort,omitempty"`
+	Trials  int        `json:"trials"`
+	Results []Result   `json:"results"`
+	Summary Summary    `json:"summary"`
 }
 
 // Summary sums a report up.
@@ -77,8 +82,11 @@ type Summary struct {
 	MeanTurns     float64 `json:"mean_turns"`
 	MeanToolCalls float64 `json:"mean_tool_calls"`
 	MeanTokens    float64 `json:"mean_tokens"`
-	CostUSD       float64 `json:"cost_usd"`
-	CostUnknown   bool    `json:"cost_unknown,omitempty"`
+	// MeanThinkingTokens is the part of MeanTokens spent reasoning, where
+	// the provider reports it.
+	MeanThinkingTokens float64 `json:"mean_thinking_tokens,omitempty"`
+	CostUSD            float64 `json:"cost_usd"`
+	CostUnknown        bool    `json:"cost_unknown,omitempty"`
 	// CacheHitRate is the share of prompt tokens served from the
 	// provider's prompt cache.
 	CacheHitRate float64 `json:"cache_hit_rate"`
@@ -103,7 +111,7 @@ type TagSummary struct {
 func NewReport(provider, model string, trials int, results []Result) Report {
 	r := Report{Provider: provider, Model: model, Trials: trials, Results: results}
 	var s Summary
-	var turns, calls, tokens, prompt, cached int
+	var turns, calls, tokens, thinking, prompt, cached int
 	for _, res := range results {
 		s.Scenarios++
 		n, c := res.measured(), res.Successes()
@@ -142,6 +150,7 @@ func NewReport(provider, model string, trials int, results []Result) Report {
 			turns += t.Turns
 			calls += t.ToolCalls
 			tokens += t.Usage.InputTokens + t.Usage.OutputTokens + t.Usage.CacheReadTokens + t.Usage.CacheWriteTokens
+			thinking += t.Usage.ThinkingTokens
 			prompt += t.Usage.InputTokens + t.Usage.CacheReadTokens + t.Usage.CacheWriteTokens
 			cached += t.Usage.CacheReadTokens
 		}
@@ -156,6 +165,7 @@ func NewReport(provider, model string, trials int, results []Result) Report {
 		s.MeanTurns = float64(turns) / n
 		s.MeanToolCalls = float64(calls) / n
 		s.MeanTokens = float64(tokens) / n
+		s.MeanThinkingTokens = float64(thinking) / n
 	}
 	if prompt > 0 {
 		s.CacheHitRate = float64(cached) / float64(prompt)
@@ -188,6 +198,9 @@ func (r Report) WriteText(w io.Writer) error {
 	label := r.Model
 	if r.Provider != "" {
 		label = r.Provider + " / " + r.Model
+	}
+	if r.Effort != "" {
+		label += ", effort " + string(r.Effort)
 	}
 	fmt.Fprintf(w, "eval: %s, %d trials per scenario\n\n", label, k)
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
@@ -223,8 +236,12 @@ func (r Report) WriteText(w io.Writer) error {
 	if s.Complete < s.Scenarios {
 		over = fmt.Sprintf(" over %d of %d scenarios", s.Complete, s.Scenarios)
 	}
-	fmt.Fprintf(w, "\nsuccess %.0f%% (%d/%d trials) · pass^%d %.2f · pass@%d %.2f%s · %.1f turns · %.1f tool calls · %.0f tokens per trial · cache hits %.0f%% · cost %s\n",
-		100*s.SuccessRate, s.Passed, s.Measured, k, s.PassHatK, k, s.PassAtK, over, s.MeanTurns, s.MeanToolCalls, s.MeanTokens, 100*s.CacheHitRate, cost)
+	thinking := ""
+	if s.MeanThinkingTokens > 0 {
+		thinking = fmt.Sprintf(" (%.0f thinking)", s.MeanThinkingTokens)
+	}
+	fmt.Fprintf(w, "\nsuccess %.0f%% (%d/%d trials) · pass^%d %.2f · pass@%d %.2f%s · %.1f turns · %.1f tool calls · %.0f tokens%s per trial · cache hits %.0f%% · cost %s\n",
+		100*s.SuccessRate, s.Passed, s.Measured, k, s.PassHatK, k, s.PassAtK, over, s.MeanTurns, s.MeanToolCalls, s.MeanTokens, thinking, 100*s.CacheHitRate, cost)
 	if len(s.ByTag) > 0 {
 		tags := slices.Sorted(maps.Keys(s.ByTag))
 		fmt.Fprintf(w, "\nby capability:\n")

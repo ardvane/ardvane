@@ -24,6 +24,12 @@ const (
 	// DefaultMaxTokens is used when a request sets no MaxTokens (the API
 	// requires a value).
 	DefaultMaxTokens = 4096
+	// HighEffortMaxTokens and MaxEffortMaxTokens are the least output
+	// room a request without MaxTokens gets at EffortHigh and EffortMax:
+	// thinking counts against max_tokens, and a high effort with the
+	// plain default would often be cut off before it answers.
+	HighEffortMaxTokens = 16000
+	MaxEffortMaxTokens  = 32000
 
 	providerName = "anthropic"
 )
@@ -100,7 +106,10 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Response, error
 		if err != nil {
 			return llm.Response{}, &llm.Error{Provider: providerName, Kind: llm.ErrInvalidRequest, Message: err.Error()}
 		}
-		body.OutputConfig = &wireOutputConfig{Format: wireFormat{Type: "json_schema", Schema: schema}}
+		if body.OutputConfig == nil {
+			body.OutputConfig = &wireOutputConfig{}
+		}
+		body.OutputConfig.Format = &wireFormat{Type: "json_schema", Schema: schema}
 	}
 	if c.stream {
 		w, err := c.chatStream(ctx, body)
@@ -225,9 +234,17 @@ type wireRequest struct {
 	Messages    []wireMessage `json:"messages"`
 	Tools       []wireTool    `json:"tools,omitempty"`
 	Temperature *float64      `json:"temperature,omitempty"`
-	// OutputConfig carries structured output (Request.Output).
+	// OutputConfig carries structured output (Request.Output) and effort.
 	OutputConfig *wireOutputConfig `json:"output_config,omitempty"`
+	Thinking     *wireThinking     `json:"thinking,omitempty"`
 	Stream       bool              `json:"stream,omitempty"`
+}
+
+// wireThinking turns thinking on or off. It is sent only to turn it off
+// (EffortNone); otherwise each model's default applies, which on current
+// models is adaptive thinking steered by effort.
+type wireThinking struct {
+	Type string `json:"type"`
 }
 
 type wireMessage struct {
@@ -267,6 +284,9 @@ type wireResponse struct {
 		OutputTokens             int `json:"output_tokens"`
 		CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
 		CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+		OutputTokensDetails      struct {
+			ThinkingTokens int `json:"thinking_tokens"`
+		} `json:"output_tokens_details"`
 	} `json:"usage"`
 }
 
@@ -279,6 +299,21 @@ func encodeRequest(req llm.Request, defaultMax int) wireRequest {
 	}
 	if w.MaxTokens == 0 {
 		w.MaxTokens = defaultMax
+		switch req.Effort {
+		case llm.EffortHigh:
+			w.MaxTokens = max(w.MaxTokens, HighEffortMaxTokens)
+		case llm.EffortMax:
+			w.MaxTokens = max(w.MaxTokens, MaxEffortMaxTokens)
+		}
+	}
+	switch req.Effort {
+	case "":
+	case llm.EffortNone:
+		// Effort has no "none"; thinking is turned off instead. Models
+		// that always think refuse this with a 400 (ErrInvalidRequest).
+		w.Thinking = &wireThinking{Type: "disabled"}
+	default:
+		w.OutputConfig = &wireOutputConfig{Effort: string(req.Effort)}
 	}
 	for _, t := range req.Tools {
 		w.Tools = append(w.Tools, wireTool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})
@@ -363,6 +398,7 @@ func decodeResponse(w wireResponse) (llm.Response, error) {
 			OutputTokens:     w.Usage.OutputTokens,
 			CacheReadTokens:  w.Usage.CacheReadInputTokens,
 			CacheWriteTokens: w.Usage.CacheCreationInputTokens,
+			ThinkingTokens:   w.Usage.OutputTokensDetails.ThinkingTokens,
 		},
 	}, nil
 }

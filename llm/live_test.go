@@ -5,7 +5,8 @@
 //	GEMINI_API_KEY=... go test -tags=live -v -run Live ./llm/
 //
 // Each provider runs only if its key is set (Ollama: if it's running).
-// ARDVANE_LIVE_STREAM=1 runs the same checks with streaming on.
+// ARDVANE_LIVE_STREAM=1 runs the same checks with streaming on, and
+// ARDVANE_LIVE_EFFORTS=low,high picks the levels TestLiveEffort tries.
 // Prompts are synthetic, so free-tier keys are fine. Pick a model with
 // ARDVANE_<PROVIDER>_MODEL, otherwise one is chosen from the provider's
 // list and probed first.
@@ -79,6 +80,14 @@ func providers() []liveProvider {
 			newClient: func(k string) (llm.Client, error) { return openaicompat.New(openaicompat.Qwen(), k, compatStream()) },
 			bad: func() (llm.Client, error) {
 				return openaicompat.New(openaicompat.Qwen(), "invalid-key-for-test", compatStream())
+			},
+		},
+		{
+			name: "groq", modelEnv: "ARDVANE_GROQ_MODEL", keyEnvs: []string{"GROQ_API_KEY"},
+			prefs:     []string{"gpt-oss-20b", "gpt-oss"},
+			newClient: func(k string) (llm.Client, error) { return openaicompat.New(openaicompat.Groq(), k, compatStream()) },
+			bad: func() (llm.Client, error) {
+				return openaicompat.New(openaicompat.Groq(), "invalid-key-for-test", compatStream())
 			},
 		},
 		{
@@ -273,6 +282,91 @@ func TestLiveProviders(t *testing.T) {
 					}
 				})
 			}
+		})
+	}
+}
+
+// liveEfforts are the levels TestLiveEffort tries: ARDVANE_LIVE_EFFORTS
+// (comma-separated), or low and high, which every reasoning model takes.
+func liveEfforts() []llm.Effort {
+	v := os.Getenv("ARDVANE_LIVE_EFFORTS")
+	if v == "" {
+		return []llm.Effort{llm.EffortLow, llm.EffortHigh}
+	}
+	var out []llm.Effort
+	for _, e := range strings.Split(v, ",") {
+		out = append(out, llm.Effort(strings.TrimSpace(e)))
+	}
+	return out
+}
+
+// TestLiveEffort checks that the provider accepts each effort level, that
+// the model still answers correctly, and that at the highest level the
+// reasoning it returns is accepted back in a tool loop. It logs the
+// thinking tokens per level (not every provider reports them).
+func TestLiveEffort(t *testing.T) {
+	for _, p := range providers() {
+		t.Run(p.name, func(t *testing.T) {
+			c := p.client(t)
+			model := p.pickModel(t, c)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+			efforts := liveEfforts()
+			for _, e := range efforts {
+				t.Run(string(e), func(t *testing.T) {
+					resp, err := c.Chat(ctx, llm.Request{
+						Model:    model,
+						Messages: []llm.Message{llm.UserText("Pens cost 4 dollars for 3. How many dollars do 15 pens cost? Reply with the number only.")},
+						Effort:   e,
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Logf("effort %s: reply %q stop=%s usage=%+v", e, resp.Message.Text(), resp.StopReason, resp.Usage)
+					if !strings.Contains(resp.Message.Text(), "20") {
+						t.Errorf("reply %q, want 20", resp.Message.Text())
+					}
+				})
+			}
+			top := efforts[len(efforts)-1]
+			t.Run("tool loop at "+string(top), func(t *testing.T) {
+				req := llm.Request{
+					Model:    model,
+					System:   "Use the get_order_status tool to answer questions about orders. Never guess.",
+					Messages: []llm.Message{llm.UserText("What is the status of order 42?")},
+					Tools:    []llm.Tool{orderTool},
+					Effort:   top,
+				}
+				first, err := c.Chat(ctx, req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				calls := first.Message.ToolCalls()
+				thinking := 0
+				for _, part := range first.Message.Parts {
+					if part.Type == llm.PartThinking {
+						thinking++
+					}
+				}
+				t.Logf("first: stop=%s calls=%d thinking parts=%d usage=%+v", first.StopReason, len(calls), thinking, first.Usage)
+				if len(calls) == 0 {
+					t.Fatalf("model did not call the tool (stop=%s)", first.StopReason)
+				}
+				req.Messages = append(req.Messages, first.Message)
+				var results []llm.Part
+				for _, c := range calls {
+					results = append(results, llm.ToolResultPart(llm.ToolResult{CallID: c.ID, Name: c.Name, Content: `{"order_id":42,"status":"shipped"}`}))
+				}
+				req.Messages = append(req.Messages, llm.Message{Role: llm.RoleTool, Parts: results})
+				final, err := c.Chat(ctx, req)
+				if err != nil {
+					t.Fatalf("second turn failed (reasoning not accepted back?): %v", err)
+				}
+				t.Logf("final: %q usage=%+v", final.Message.Text(), final.Usage)
+				if !strings.Contains(strings.ToLower(final.Message.Text()), "shipped") {
+					t.Errorf("final answer ignores the tool result: %q", final.Message.Text())
+				}
+			})
 		})
 	}
 }

@@ -189,6 +189,9 @@ type RunSpec struct {
 	Tools     tools.Source
 	MaxTurns  int
 	MaxTokens int
+	// Effort sets how much the model reasons (see llm.Effort). Empty
+	// leaves the provider's default for the model.
+	Effort llm.Effort
 	// Budget caps what the run may spend. Its set fields override the
 	// Engine's WithBudget.
 	Budget Budget
@@ -252,11 +255,11 @@ func (e *Engine) Run(ctx context.Context, spec RunSpec) (State, error) {
 	st := State{
 		RunID: spec.RunID, Tenant: spec.Tenant, Status: StatusRunning,
 		Model: spec.Model, System: spec.System, Messages: msgs,
-		MaxTurns: spec.MaxTurns, MaxTokens: spec.MaxTokens,
+		MaxTurns: spec.MaxTurns, MaxTokens: spec.MaxTokens, Effort: spec.Effort,
 		Budget: budget, Stage: stage, ReportPrompt: spec.ReportPrompt,
 		CreatedAt: now, UpdatedAt: now,
 	}
-	probe := llm.Request{Model: st.Model, Messages: st.Messages}
+	probe := llm.Request{Model: st.Model, Messages: st.Messages, Effort: st.Effort}
 	if err := probe.Validate(); err != nil {
 		return State{}, fmt.Errorf("ardvane: invalid RunSpec: %w", err)
 	}

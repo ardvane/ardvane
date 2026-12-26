@@ -31,6 +31,9 @@ type streamEvent struct {
 		OutputTokens             *int `json:"output_tokens"`
 		CacheCreationInputTokens *int `json:"cache_creation_input_tokens"`
 		CacheReadInputTokens     *int `json:"cache_read_input_tokens"`
+		OutputTokensDetails      *struct {
+			ThinkingTokens *int `json:"thinking_tokens"`
+		} `json:"output_tokens_details"`
 	} `json:"usage"`
 }
 
@@ -111,6 +114,9 @@ func (c *Client) chatStream(ctx context.Context, body wireRequest) (wireResponse
 					set(&w.Usage.OutputTokens, u.OutputTokens)
 					set(&w.Usage.CacheCreationInputTokens, u.CacheCreationInputTokens)
 					set(&w.Usage.CacheReadInputTokens, u.CacheReadInputTokens)
+					if d := u.OutputTokensDetails; d != nil {
+						set(&w.Usage.OutputTokensDetails.ThinkingTokens, d.ThinkingTokens)
+					}
 				}
 			case "message_stop":
 				stopped = true

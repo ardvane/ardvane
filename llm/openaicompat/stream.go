@@ -19,6 +19,7 @@ type chatChunk struct {
 		Delta struct {
 			Content          *string `json:"content"`
 			ReasoningContent string  `json:"reasoning_content"`
+			Reasoning        string  `json:"reasoning"` // Groq
 			ToolCalls        []struct {
 				Index    int    `json:"index"`
 				ID       string `json:"id"`
@@ -83,6 +84,7 @@ func (c *Client) chatStream(ctx context.Context, req llm.Request) (chatResponse,
 					content.WriteString(*d.Content)
 				}
 				reasoning.WriteString(d.ReasoningContent)
+				reasoning.WriteString(d.Reasoning)
 				for _, tc := range d.ToolCalls {
 					call := calls[tc.Index]
 					if call == nil {

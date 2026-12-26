@@ -57,10 +57,27 @@ Formats differ, but all are server-sent events (`data:` lines, blank-line separa
 
 Ardvane's version: adapters can read the stream and assemble the same complete reply (ADR-0012).
 
+## Reasoning, and how much of it
+
+Reasoning models think before they answer, and during a tool loop between calls. Two things matter to a harness.
+
+**What comes back has to go back.** Providers return the reasoning (or an encrypted stand-in) with a signature, and some reject the next request if it is missing: Anthropic `thinking` blocks with a `signature`, Gemini `thoughtSignature` on the first function call of each step (a 400 on Gemini 3 and later if dropped), DeepSeek `reasoning_content`. OpenAI-compatible servers differ even in the field name: Groq returns gpt-oss reasoning as `reasoning`, not `reasoning_content`.
+
+**How much the model reasons is now a setting everywhere**, though no two providers spell it the same:
+- Anthropic moved from fixed thinking budgets (`budget_tokens`, now deprecated) to adaptive thinking: the model decides per request whether to think, steered by `output_config.effort` (`low` to `max`). Effort also shapes the rest of the reply, including how many tool calls the model makes.
+- Gemini 3 and later take a `thinkingLevel`; Gemini 2.5 takes a `thinkingBudget` in tokens. Sending both is refused.
+- OpenAI-compatible servers take `reasoning_effort`, but each server accepts different values: Groq's gpt-oss only `low`, `medium` and `high`.
+- Every provider counts reasoning against the output cap, and a hard cap can end the reply before the answer starts.
+
+Live checks show the levels do what they say (gpt-oss-20b: 31 thinking tokens at `low`, 156 at `high` on the same question), and that a level the model lacks is refused with a clear message rather than ignored.
+
+Ardvane's version: `llm.Request.Effort` with five portable levels, mapped per adapter (ADR-0014).
+
 ## Sources
 
 - Anthropic: [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs), [schema rules](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules), [List Models](https://platform.claude.com/docs/en/api/models/list)
 - OpenAI: [structured outputs guide](https://developers.openai.com/api/docs/guides/structured-outputs), [Chat Completions reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
 - Google: [Gemini API generateContent reference](https://aistudio.google.com/api-reference/generate-content), [structured output](https://aistudio.google.com/docs/structured-output)
 - DeepSeek: [JSON mode](https://api-docs.deepseek.com/guides/json_mode)
+- Reasoning: Anthropic [adaptive thinking](https://platform.claude.com/docs/en/build-with-claude/thinking/adaptive) and [effort](https://platform.claude.com/docs/en/build-with-claude/effort); Google [thinking](https://aistudio.google.com/docs/thinking) and [thought signatures](https://aistudio.google.com/docs/thought-signatures); Groq [reasoning](https://console.groq.com/docs/reasoning); Groq's `reasoning` field checked live on 2026-12-26
 - Ollama: [structured outputs](https://docs.ollama.com/capabilities/structured-outputs); `/api/show` behaviour checked against a local Ollama on 2026-12-26
