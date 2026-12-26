@@ -429,7 +429,9 @@ func TestFailFirstThenRecover(t *testing.T) {
 		reply(call("d", "find_order", `{"order_id":7}`)),
 		reply(text("It isn't available right now.")),
 	)
-	results, err := Runner{Client: client, Model: "m", Trials: 2}.Run(context.Background(), []Scenario{sc})
+	// The model retries here, so the engine's own tool retry is off.
+	noRetry := ardvane.WithToolRetry(ardvane.ToolRetryPolicy{MaxAttempts: 1})
+	results, err := Runner{Client: client, Model: "m", Trials: 2, Options: []ardvane.Option{noRetry}}.Run(context.Background(), []Scenario{sc})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,6 +441,43 @@ func TestFailFirstThenRecover(t *testing.T) {
 	}
 	if second.Pass || !second.Calls[0].IsError {
 		t.Errorf("the failure count leaked between trials: %+v", second)
+	}
+}
+
+func TestEngineRetriesTemporaryFailuresOfSafeTools(t *testing.T) {
+	sc := Scenario{SchemaVersion: 1, Name: "flaky", Input: "Check order 7, then refund order 8.",
+		Tools: []MockTool{
+			{Name: "find_order", Description: "Look up an order.", Responses: []MockResponse{
+				{When: map[string]any{"order_id": 7}, Result: "order 7: shipped", FailFirst: 2},
+			}},
+			{Name: "refund_order", Description: "Refund an order.", Risk: tools.RiskWrite, Responses: []MockResponse{
+				{When: map[string]any{"order_id": 8}, Result: "refunded", FailFirst: 1},
+			}},
+		},
+		Expect: Expect{OutputContains: []string{"shipped"}},
+	}
+	client := llmtest.NewScripted(
+		reply(call("a", "find_order", `{"order_id":7}`)),
+		reply(call("b", "refund_order", `{"order_id":8}`)),
+		reply(text("Order 7 has shipped; the refund failed.")),
+	)
+	results, err := Runner{Client: client, Model: "m", Trials: 1}.Run(context.Background(), []Scenario{sc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := results[0].Trials[0]
+	// The read was tried three times inside one model turn and the model
+	// saw only the result; the write, which isn't idempotent, ran once and
+	// the model saw its temporary error.
+	if !tr.Pass || len(tr.Calls) != 4 || tr.Calls[2].IsError || !tr.Calls[3].IsError {
+		t.Fatalf("calls: %+v", tr)
+	}
+	reqs := client.Requests()
+	if got := reqs[1].Messages[len(reqs[1].Messages)-1].Parts[0].ToolResult; got.IsError || got.Content != "order 7: shipped" {
+		t.Errorf("the model saw %+v for the read, want its result after the retries", got)
+	}
+	if got := reqs[2].Messages[len(reqs[2].Messages)-1].Parts[0].ToolResult; !got.IsError || strings.Contains(got.Content, "tried") {
+		t.Errorf("the model saw %+v for the write, want its single temporary error", got)
 	}
 }
 

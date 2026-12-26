@@ -68,6 +68,7 @@
         "is_error": { "type": "boolean" },
         "replayed": { "type": "boolean" },
         "in_doubt": { "type": "boolean", "description": "Cut off by a crash and not run again." },
+        "attempts": { "type": "integer", "minimum": 2, "description": "Times the call was tried, when a temporary failure was retried. Absent means once." },
         "error": { "type": "string" }
       }
     },

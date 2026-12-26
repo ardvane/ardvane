@@ -73,9 +73,12 @@ type State struct {
 	// position of the next call.
 	Seq int `json:"seq"`
 	// RetriesUsed counts model-call retries against the run's retry budget.
-	RetriesUsed int       `json:"retries_used,omitempty"`
-	Usage       llm.Usage `json:"usage"`
-	CostUSD     float64   `json:"cost_usd"`
+	RetriesUsed int `json:"retries_used,omitempty"`
+	// ToolRetriesUsed counts tool-call retries against the run's tool
+	// retry budget (see ToolRetryPolicy).
+	ToolRetriesUsed int       `json:"tool_retries_used,omitempty"`
+	Usage           llm.Usage `json:"usage"`
+	CostUSD         float64   `json:"cost_usd"`
 	// CostUnknown is true when some call's model had no price, so CostUSD
 	// is too low.
 	CostUnknown bool      `json:"cost_unknown,omitempty"`

@@ -26,6 +26,7 @@
         "turns": { "type": "integer", "minimum": 0, "description": "Model calls so far." },
         "seq": { "type": "integer", "minimum": 0, "description": "Model and tool calls so far: the journal position of the next call." },
         "retries_used": { "type": "integer", "minimum": 0 },
+        "tool_retries_used": { "type": "integer", "minimum": 0, "description": "Tool-call retries of temporary failures so far, against the tool retry budget." },
         "usage": { "$ref": "#/$defs/usage" },
         "cost_usd": { "type": "number", "minimum": 0 },
         "cost_unknown": { "type": "boolean", "description": "Some call's model had no price, so cost_usd is too low." },

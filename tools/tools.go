@@ -103,12 +103,26 @@ type Result struct {
 	// arguments, a not-found record). Infrastructure failures are returned
 	// as errors from Call instead.
 	IsError bool
+	// Temporary marks an IsError result as a failure that may go away if
+	// the same call is made again: a timeout, a busy or briefly unreachable
+	// backend, a rate limit. The engine then retries the call itself, but
+	// only when repeating it is safe: the tool is RiskRead or Idempotent
+	// (see ardvane.ToolRetryPolicy). Otherwise the model sees the error and
+	// decides.
+	Temporary bool
 }
 
 // Errorf returns an IsError result. Say what was expected, so the model
 // can correct itself.
 func Errorf(format string, args ...any) Result {
 	return Result{Content: fmt.Sprintf(format, args...), IsError: true}
+}
+
+// Temporaryf returns an IsError result marked Temporary, for a failure
+// that may go away on its own (see Result.Temporary). Say what failed, so
+// the model can explain it if retries run out.
+func Temporaryf(format string, args ...any) Result {
+	return Result{Content: fmt.Sprintf(format, args...), IsError: true, Temporary: true}
 }
 
 // Source provides tools.

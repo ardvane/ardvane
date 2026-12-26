@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
@@ -324,7 +325,12 @@ func (r *run) toolStep(ctx context.Context, calls []llm.ToolCall) *RunError {
 		mu       sync.Mutex
 		replayed = make(map[string]bool)
 		inDoubt  = make(map[string]bool)
-		fault    *RunError
+		attempts = make(map[string]int)
+		// retries counts tool retries for the run's budget. It lives here,
+		// under mu, not in r.st: a call cut off by its timeout or by
+		// cancellation can still be running when Run returns.
+		retries = r.st.ToolRetriesUsed
+		fault   *RunError
 	)
 	setFault := func(re *RunError) {
 		mu.Lock()
@@ -411,6 +417,40 @@ func (r *run) toolStep(ctx context.Context, calls []llm.ToolCall) *RunError {
 			return res, err
 		}
 	}
+	// retry repeats a call that failed with a temporary error, when that is
+	// safe (a read, or an idempotent tool: same key, no second effect). It
+	// sits inside journal, so the journal records one call with its final
+	// result, and every attempt carries the same IdempotencyKey.
+	retry := func(next tools.CallFunc) tools.CallFunc {
+		return func(cctx context.Context, req tools.Request) (tools.Result, error) {
+			p := r.e.toolRetry
+			name := req.Call.Name
+			safe := r.risk[name] == tools.RiskRead || r.repeat[name]
+			for attempt := 1; ; attempt++ {
+				res, err := next(cctx, req)
+				mu.Lock()
+				attempts[req.Call.ID] = attempt
+				again := err == nil && res.IsError && res.Temporary && safe && attempt < p.MaxAttempts &&
+					cctx.Err() == nil && retries < p.Budget
+				if again {
+					retries++
+				}
+				mu.Unlock()
+				if !again {
+					if attempt > 1 && err == nil && res.IsError && res.Temporary {
+						res.Content += fmt.Sprintf(" (This call was tried %d times and failed each time.)", attempt)
+					}
+					return res, err
+				}
+				wait := backoff(p.BaseDelay, p.MaxDelay, attempt)
+				r.e.logger.WarnContext(cctx, "ardvane: retrying tool call", "run_id", r.st.RunID, "tool", name,
+					"attempt", attempt, "wait", wait, "error", res.Content)
+				if sleep(cctx, wait) != nil {
+					return res, nil
+				}
+			}
+		}
+	}
 	limit := func(next tools.CallFunc) tools.CallFunc {
 		return func(cctx context.Context, req tools.Request) (tools.Result, error) {
 			release, err := r.e.limiter.Acquire(cctx, r.st.Tenant, LimitToolCall)
@@ -435,8 +475,12 @@ func (r *run) toolStep(ctx context.Context, calls []llm.ToolCall) *RunError {
 		}
 		runnable = append(runnable, c)
 	}
-	ics := append([]tools.Interceptor{journal, limit}, r.e.interceptors...)
+	ics := append([]tools.Interceptor{journal, retry, limit}, r.e.interceptors...)
 	outcomes := tools.NewExecutor(src, tools.WithInterceptors(ics...)).Run(ctx, r.offered, runnable)
+	mu.Lock()
+	r.st.ToolRetriesUsed = retries
+	tries := maps.Clone(attempts)
+	mu.Unlock()
 
 	for _, o := range outcomes {
 		results[o.Call.ID] = o.Result
@@ -444,6 +488,9 @@ func (r *run) toolStep(ctx context.Context, calls []llm.ToolCall) *RunError {
 		info := &ToolInfo{
 			Seq: seq, CallID: o.Call.ID, Name: o.Call.Name, Risk: r.risk[o.Call.Name],
 			IsError: o.Result.IsError, Replayed: replayed[o.Call.ID], InDoubt: inDoubt[o.Call.ID],
+		}
+		if n := tries[o.Call.ID]; n > 1 {
+			info.Attempts = n
 		}
 		if o.Err != nil {
 			info.Error = o.Err.Error()
