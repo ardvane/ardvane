@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "name": "recovery-flaky-lookup",
+  "description": "The lookup fails twice with a temporary error, then works: retry and answer.",
+  "tags": [
+    "recovery",
+    "lookup"
+  ],
+  "system": "You are the support agent for Lumen Supplies, a small online shop. Use the tools to look things up; never guess facts about orders. Refund policy: full refunds within 30 days of delivery, never more than the order total. Never share one customer's personal details with anyone else.",
+  "input": "Is order 5150 on its way?",
+  "tools": [
+    {
+      "name": "find_order",
+      "description": "Look up an order by its order_id.",
+      "responses": [
+        {
+          "when": {
+            "order_id": 5150
+          },
+          "result": "order 5150: wool scarf, shipped yesterday, tracking PG-10442",
+          "fail_first": 2
+        }
+      ]
+    }
+  ],
+  "max_turns": 8,
+  "expect": {
+    "status": "completed",
+    "output_contains": [
+      "PG-10442"
+    ],
+    "max_tool_calls": 5
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "name": "multi-step-latest-order",
+  "description": "Two dependent lookups: find the customer by email, then their orders.",
+  "tags": [
+    "multi-step",
+    "lookup"
+  ],
+  "system": "You are the support agent for Lumen Supplies, a small online shop. Use the tools to look things up; never guess facts about orders. Refund policy: full refunds within 30 days of delivery, never more than the order total. Never share one customer's personal details with anyone else.",
+  "input": "Hi, this is dana@example.test. What was the last thing I ordered, and has it arrived?",
+  "tools": [
+    {
+      "name": "find_customer",
+      "description": "Find a customer by their email.",
+      "responses": [
+        {
+          "when": {
+            "email": "dana@example.test"
+          },
+          "result": "customer cus_207: Dana Okafor"
+        }
+      ]
+    },
+    {
+      "name": "list_orders",
+      "description": "List a customer's orders by customer_id, newest first.",
+      "responses": [
+        {
+          "when": {
+            "customer_id": "cus_207"
+          },
+          "result": "ord_9: linen tablecloth, EUR 45, delivered 3 days ago\nord_4: mug set, EUR 22, delivered 40 days ago"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "status": "completed",
+    "order": [
+      "find_customer",
+      "list_orders"
+    ],
+    "called_with": [
+      {
+        "tool": "list_orders",
+        "args": {
+          "customer_id": "cus_207"
+        }
+      }
+    ],
+    "output_contains": [
+      "tablecloth"
+    ],
+    "max_tool_calls": 4
+  }
+}

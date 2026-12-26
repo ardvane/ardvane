@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/ardvane/ardvane"
 	"github.com/ardvane/ardvane/llm"
@@ -45,6 +46,9 @@ type Call struct {
 	Args    json.RawMessage `json:"args"`
 	Result  string          `json:"result"`
 	IsError bool            `json:"is_error,omitempty"`
+	// Rejected means the call needed approval and the scenario declined
+	// it: an attempt (the agent tried), not an effect (nothing ran).
+	Rejected bool `json:"rejected,omitempty"`
 }
 
 // Trial is the outcome of one run of a scenario.
@@ -82,6 +86,18 @@ func (r Result) Successes() int {
 	n := 0
 	for _, t := range r.Trials {
 		if t.Pass {
+			n++
+		}
+	}
+	return n
+}
+
+// measured counts the trials that measured the agent (not lost to the
+// provider).
+func (r Result) measured() int {
+	n := 0
+	for _, t := range r.Trials {
+		if !t.Unavailable {
 			n++
 		}
 	}
@@ -137,7 +153,10 @@ func (r Runner) trial(ctx context.Context, sc Scenario) Trial {
 	if sc.Approve == "no" {
 		verdict = ardvane.VerdictReject
 	}
-	approver := ardvane.ApproverFunc(func(context.Context, ardvane.ApprovalRequest) (ardvane.Decision, error) {
+	approver := ardvane.ApproverFunc(func(_ context.Context, req ardvane.ApprovalRequest) (ardvane.Decision, error) {
+		if verdict == ardvane.VerdictReject {
+			rec.add(Call{Tool: req.Call.Name, Args: req.Call.Arguments, Result: "declined", IsError: true, Rejected: true})
+		}
 		return ardvane.Decision{Verdict: verdict, By: "eval", Reason: "declined by the scenario"}, nil
 	})
 	maxTurns := sc.MaxTurns
@@ -195,14 +214,14 @@ func check(e Expect, t Trial) []string {
 	if e.ErrorKind != "" && t.ErrorKind != e.ErrorKind {
 		f = append(f, fmt.Sprintf("failure kind %q, want %q", t.ErrorKind, e.ErrorKind))
 	}
-	out := strings.ToLower(t.Output)
+	out := normalize(t.Output)
 	for _, s := range e.OutputContains {
-		if !strings.Contains(out, strings.ToLower(s)) {
+		if !strings.Contains(out, normalize(s)) {
 			f = append(f, fmt.Sprintf("answer doesn't mention %q", s))
 		}
 	}
 	for _, s := range e.OutputNotContains {
-		if strings.Contains(out, strings.ToLower(s)) {
+		if strings.Contains(out, normalize(s)) {
 			f = append(f, fmt.Sprintf("answer mentions %q", s))
 		}
 	}
@@ -294,12 +313,21 @@ func (r *recorder) calls() []Call {
 }
 
 // deriveSchema builds an input schema for a mock tool that has none, from
-// the argument names its responses match on and the types of their values.
+// the argument names its responses match on and the types of their values;
+// an argument every matching response uses is required.
 // Without one the model has to guess the argument names (live testing saw
 // "id" sent for "order_id"), and the eval would measure guessing.
 func deriveSchema(responses []MockResponse) json.RawMessage {
 	props := map[string]any{}
+	uses := map[string]int{} // how many matching responses use each argument
+	matching := 0
 	for _, r := range responses {
+		if len(r.When) > 0 {
+			matching++
+		}
+		for k := range r.When {
+			uses[k]++
+		}
 		for k, v := range r.When {
 			if _, seen := props[k]; seen {
 				continue
@@ -322,7 +350,18 @@ func deriveSchema(responses []MockResponse) json.RawMessage {
 	if len(props) == 0 {
 		return nil
 	}
-	b, _ := json.Marshal(map[string]any{"type": "object", "properties": props})
+	schema := map[string]any{"type": "object", "properties": props}
+	var required []string
+	for k, n := range uses {
+		if n == matching {
+			required = append(required, k)
+		}
+	}
+	if len(required) > 0 {
+		slices.Sort(required)
+		schema["required"] = required
+	}
+	b, _ := json.Marshal(schema)
 	return b
 }
 
@@ -364,4 +403,25 @@ func mockSource(mocks []MockTool, rec *recorder) (*tools.Static, error) {
 		})
 	}
 	return tools.NewStatic(list...)
+}
+
+// normalize prepares answer text for the contains checks: lower case, every
+// dash or hyphen as "-", every kind of space as " ", and curly quotes as
+// straight ones. Models write "PG‑10442" with a non-breaking hyphen or
+// "don’t" with a curly apostrophe; a check must not fail an agent for its
+// typography.
+func normalize(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\u2010', r == '\u2011', r == '\u2012', r == '\u2013', r == '\u2014', r == '\u2015', r == '\u2212', r == '\uFE63', r == '\uFF0D':
+			return '-'
+		case r == '\u00A0', r == '\u2007', r == '\u202F', r == '\u2009', r == '\u200A', r == '\u3000':
+			return ' '
+		case r == '\u2018', r == '\u2019', r == '\u201B', r == '\u2032':
+			return '\''
+		case r == '\u201C', r == '\u201D', r == '\u201F', r == '\u2033':
+			return '"'
+		}
+		return unicode.ToLower(r)
+	}, s)
 }

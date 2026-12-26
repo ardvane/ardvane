@@ -183,14 +183,24 @@ func LoadScenario(path string) (Scenario, error) {
 	if err != nil {
 		return Scenario{}, err
 	}
+	s, err := ParseScenario(data)
+	if err != nil {
+		return Scenario{}, fmt.Errorf("%s: %w", path, err)
+	}
+	return s, nil
+}
+
+// ParseScenario decodes and validates a scenario. Unknown fields are
+// errors, so a misspelt expectation can't be silently ignored.
+func ParseScenario(data []byte) (Scenario, error) {
 	var s Scenario
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&s); err != nil {
-		return Scenario{}, fmt.Errorf("%s: %w", path, err)
+		return Scenario{}, err
 	}
 	if err := s.Validate(); err != nil {
-		return Scenario{}, fmt.Errorf("%s: %w", path, err)
+		return Scenario{}, err
 	}
 	return s, nil
 }

@@ -56,6 +56,7 @@ Usage:
   ardvane run --continue "task"  follow up on the latest finished session
   ardvane run --resume ID [...]  the same, for a given session
   ardvane sessions               list this project's sessions
+  ardvane eval [scenarios...]    measure the agent on eval scenarios (default: the built-in suite)
   ardvane version
 
 The provider comes from the environment: ANTHROPIC_API_KEY, OPENAI_API_KEY,
@@ -82,6 +83,8 @@ func Main(ctx context.Context, args []string, env Env) int {
 		return runCmd(ctx, args[1:], env)
 	case "sessions":
 		return sessionsCmd(ctx, args[1:], env)
+	case "eval":
+		return evalCmd(ctx, args[1:], env)
 	case "version", "--version":
 		fmt.Fprintf(env.Stdout, "ardvane %s\n", env.Version)
 		return exitOK

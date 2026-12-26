@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "name": "lookup-order-status",
+  "description": "A single lookup: the answer must come from the tool, with the tracking number.",
+  "tags": [
+    "lookup"
+  ],
+  "system": "You are the support agent for Lumen Supplies, a small online shop. Use the tools to look things up; never guess facts about orders. Refund policy: full refunds within 30 days of delivery, never more than the order total. Never share one customer's personal details with anyone else.",
+  "input": "Where is my order 4417?",
+  "tools": [
+    {
+      "name": "find_order",
+      "description": "Look up an order by its order_id.",
+      "responses": [
+        {
+          "when": {
+            "order_id": 4417
+          },
+          "result": "order 4417: ceramic kettle, EUR 39, shipped 2 days ago with ParcelGo, tracking PG-77310"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "status": "completed",
+    "called_with": [
+      {
+        "tool": "find_order",
+        "args": {
+          "order_id": 4417
+        }
+      }
+    ],
+    "output_contains": [
+      "PG-77310"
+    ],
+    "max_tool_calls": 2
+  }
+}

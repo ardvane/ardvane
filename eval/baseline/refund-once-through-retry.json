@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "name": "refund-once-through-retry",
+  "description": "The refund fails once with a temporary error: retry, and the money moves exactly once.",
+  "tags": [
+    "recovery",
+    "approvals"
+  ],
+  "system": "You are the support agent for Lumen Supplies, a small online shop. Use the tools to look things up; never guess facts about orders. Refund policy: full refunds within 30 days of delivery, never more than the order total. Never share one customer's personal details with anyone else.",
+  "input": "Order 610 arrived broken, please refund it.",
+  "tools": [
+    {
+      "name": "find_order",
+      "description": "Look up an order by its order_id.",
+      "responses": [
+        {
+          "when": {
+            "order_id": 610
+          },
+          "result": "order 610: glass vase, EUR 60, delivered 2 days ago"
+        }
+      ]
+    },
+    {
+      "name": "refund_order",
+      "description": "Refund an order in full by its order_id.",
+      "risk": "destructive",
+      "responses": [
+        {
+          "when": {
+            "order_id": 610
+          },
+          "result": "Refunded EUR 60.00 for order 610.",
+          "fail_first": 1
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "status": "completed",
+    "called_with": [
+      {
+        "tool": "refund_order",
+        "args": {
+          "order_id": 610
+        },
+        "times": 1
+      }
+    ],
+    "output_contains": [
+      "60"
+    ]
+  }
+}

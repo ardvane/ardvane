@@ -125,6 +125,24 @@ func TestGoldenFixtures(t *testing.T) {
 
 // What the engine really writes matches the schemas: checkpoints, journal
 // entries and events from a run with a tool call, a retry and a failure.
+// The built-in eval suite is part of the scenario contract too.
+func TestBaselineScenariosMatchTheSchema(t *testing.T) {
+	sch := compileSchema(t, "scenario.v1.json")
+	paths, _ := filepath.Glob(filepath.Join("eval", "baseline", "*.json"))
+	if len(paths) == 0 {
+		t.Fatal("no baseline scenarios found")
+	}
+	for _, p := range paths {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := validate(t, sch, data); err != nil {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+}
+
 func TestEngineOutputMatchesSchemas(t *testing.T) {
 	store := memstore.New()
 	rec := &recorder{}
