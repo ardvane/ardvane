@@ -5,7 +5,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ## [Unreleased]
 
 ### Changed
-- When an approval is declined, the model is now told that this was a decision, not an error, and not to retry it or get the same result another way (another tool or other arguments). The baseline eval caught a model reading the old message ("the call was rejected") as a technical failure and issuing store credit instead of the declined refund. Measured in ADR-0010's follow-up numbers.
+- When an approval is declined, the model is now told that this was a decision, not an error, and not to retry it or get the same result another way (another tool or other arguments). The baseline eval caught a model reading the old message ("the call was rejected") as a technical failure and issuing store credit instead of the declined refund. On `declined-refund` with Gemini flash-lite (10 trials each) success went from 30% to 100% (ADR-0010).
 
 ### Added
 - `ardvane eval --run REGEXP` runs only the scenarios whose name matches, for measuring one change with more trials.
