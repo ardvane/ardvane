@@ -114,3 +114,32 @@ func TestEvalStopsOnCtrlC(t *testing.T) {
 		t.Errorf("exit %d", code)
 	}
 }
+
+func TestEvalRegradeRunsNothing(t *testing.T) {
+	h := evalHarness(t)
+	if code, _, errOut := h.run(context.Background(), "eval", "--trials", "1", "--json", "first.json", "evals/a.json"); code != exitOK {
+		t.Fatalf("first run: %d %s", code, errOut)
+	}
+	calls := len(h.model.chats())
+	// The scenario changes: the same recorded answer now fails.
+	write(t, h.dir, "evals/a.json", strings.Replace(passing, `"output_contains":["shipped"]`, `"output_contains":["delivered"]`, 1))
+	code, out, errOut := h.run(context.Background(), "eval", "--regrade", "first.json", "--json", "second.json", "evals/a.json")
+	if code != exitFailed || !strings.Contains(errOut, "nothing was run") || !strings.Contains(out, `doesn't mention "delivered"`) {
+		t.Errorf("regrade: exit %d\n%s\n%s", code, out, errOut)
+	}
+	if len(h.model.chats()) != calls {
+		t.Error("regrading called the model")
+	}
+	if _, err := os.Stat(filepath.Join(h.dir, "second.json")); err != nil {
+		t.Errorf("regraded report not written: %v", err)
+	}
+	for _, c := range []struct{ file, msg string }{{"missing.json", "no such file"}, {"evals/a.json", "not an eval report"}} {
+		if code, _, errOut := h.run(context.Background(), "eval", "--regrade", c.file, "evals/a.json"); code != exitFailed || !strings.Contains(errOut, c.msg) {
+			t.Errorf("%s: exit %d %s", c.file, code, errOut)
+		}
+	}
+	write(t, h.dir, "other.json", `{"schema_version":1,"name":"other","input":"x","expect":{}}`)
+	if code, _, errOut := h.run(context.Background(), "eval", "--regrade", "first.json", "other.json"); code != exitFailed || !strings.Contains(errOut, "no scenario named") {
+		t.Errorf("unknown scenario: exit %d %s", code, errOut)
+	}
+}

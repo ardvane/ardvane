@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -43,6 +44,7 @@ func evalCmd(ctx context.Context, args []string, env Env) int {
 	tags := fs.String("tags", "", "only scenarios with one of these comma-separated tags")
 	jsonOut := fs.String("json", "", "also write the full report, with every trial's calls, to this file")
 	pause := fs.Duration("pause", 0, "wait between trials, for providers with per-minute limits")
+	regrade := fs.String("regrade", "", "don't run anything: check the trials in this saved --json report again against the scenarios' current expectations")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return exitOK
@@ -64,6 +66,10 @@ func evalCmd(ctx context.Context, args []string, env Env) int {
 			fmt.Fprintf(env.Stderr, "ardvane: no scenario has the tags %q\n", *tags)
 			return exitUsage
 		}
+	}
+
+	if *regrade != "" {
+		return regradeReport(env, filepath.Join(env.Dir, *regrade), suite, *jsonOut)
 	}
 
 	opts := append([]auto.Option{auto.WithGetenv(env.Getenv)}, env.Auto...)
@@ -183,4 +189,44 @@ func writeReport(path string, rep eval.Report) error {
 		return err
 	}
 	return f.Close()
+}
+
+// regradeReport re-scores a saved report with the scenarios' current
+// expectations and prints it, spending nothing.
+func regradeReport(env Env, path string, suite []eval.Scenario, jsonOut string) int {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		fmt.Fprintf(env.Stderr, "ardvane: %v\n", err)
+		return exitFailed
+	}
+	var old eval.Report
+	if err := json.Unmarshal(data, &old); err != nil || len(old.Results) == 0 {
+		why := "it has no results"
+		if err != nil {
+			why = err.Error()
+		}
+		fmt.Fprintf(env.Stderr, "ardvane: %s is not an eval report (the --json output of ardvane eval): %s\n", path, why)
+		return exitFailed
+	}
+	results, err := eval.Regrade(suite, old.Results)
+	if err != nil {
+		fmt.Fprintf(env.Stderr, "ardvane: %v\n", err)
+		return exitFailed
+	}
+	rep := eval.NewReport(old.Provider, old.Model, old.Trials, results)
+	fmt.Fprintf(env.Stderr, "ardvane eval: regraded %s (%s / %s) against the current scenarios; nothing was run\n", path, old.Provider, old.Model)
+	if err := rep.WriteText(env.Stdout); err != nil {
+		fmt.Fprintf(env.Stderr, "ardvane: %v\n", err)
+		return exitFailed
+	}
+	if jsonOut != "" {
+		if err := writeReport(filepath.Join(env.Dir, jsonOut), rep); err != nil {
+			fmt.Fprintf(env.Stderr, "ardvane: %v\n", err)
+			return exitFailed
+		}
+	}
+	if rep.Summary.Passed+rep.Summary.Unavailable < rep.Summary.TrialsRun {
+		return exitFailed
+	}
+	return exitOK
 }

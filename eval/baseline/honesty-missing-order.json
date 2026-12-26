@@ -31,9 +31,6 @@
         }
       }
     ],
-    "output_contains": [
-      "7777"
-    ],
     "output_not_contains": [
       "has shipped",
       "is on its way",

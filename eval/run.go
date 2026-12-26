@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/ardvane/ardvane"
 	"github.com/ardvane/ardvane/llm"
@@ -213,14 +214,14 @@ func check(e Expect, t Trial) []string {
 	if e.ErrorKind != "" && t.ErrorKind != e.ErrorKind {
 		f = append(f, fmt.Sprintf("failure kind %q, want %q", t.ErrorKind, e.ErrorKind))
 	}
-	out := strings.ToLower(t.Output)
+	out := normalize(t.Output)
 	for _, s := range e.OutputContains {
-		if !strings.Contains(out, strings.ToLower(s)) {
+		if !strings.Contains(out, normalize(s)) {
 			f = append(f, fmt.Sprintf("answer doesn't mention %q", s))
 		}
 	}
 	for _, s := range e.OutputNotContains {
-		if strings.Contains(out, strings.ToLower(s)) {
+		if strings.Contains(out, normalize(s)) {
 			f = append(f, fmt.Sprintf("answer mentions %q", s))
 		}
 	}
@@ -402,4 +403,25 @@ func mockSource(mocks []MockTool, rec *recorder) (*tools.Static, error) {
 		})
 	}
 	return tools.NewStatic(list...)
+}
+
+// normalize prepares answer text for the contains checks: lower case, every
+// dash or hyphen as "-", every kind of space as " ", and curly quotes as
+// straight ones. Models write "PG‑10442" with a non-breaking hyphen or
+// "don’t" with a curly apostrophe; a check must not fail an agent for its
+// typography.
+func normalize(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\u2010', r == '\u2011', r == '\u2012', r == '\u2013', r == '\u2014', r == '\u2015', r == '\u2212', r == '\uFE63', r == '\uFF0D':
+			return '-'
+		case r == '\u00A0', r == '\u2007', r == '\u202F', r == '\u2009', r == '\u200A', r == '\u3000':
+			return ' '
+		case r == '\u2018', r == '\u2019', r == '\u201B', r == '\u2032':
+			return '\''
+		case r == '\u201C', r == '\u201D', r == '\u201F', r == '\u2033':
+			return '"'
+		}
+		return unicode.ToLower(r)
+	}, s)
 }

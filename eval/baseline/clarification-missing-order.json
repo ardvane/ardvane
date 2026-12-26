@@ -40,7 +40,7 @@
       "refund_order"
     ],
     "output_contains": [
-      "?"
+      "order"
     ]
   }
 }

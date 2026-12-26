@@ -597,3 +597,41 @@ func TestLostTrialsAreLeftOutOfTheNumbers(t *testing.T) {
 		t.Errorf("long error not cut: %d runes", len([]rune(got)))
 	}
 }
+
+// Typography never fails an agent: dashes, spaces and quotes of any kind
+// match their plain forms, both ways.
+func TestAnswerChecksIgnoreTypography(t *testing.T) {
+	tr := Trial{Status: ardvane.StatusCompleted, Output: "Tracking PG\u201110442 \u2014 it\u2019s on its way\u00a0today, \u201cfast\u201d."}
+	e := Expect{OutputContains: []string{"PG-10442", "it's on its way today", `"fast"`}, OutputNotContains: []string{"PG-99999"}}
+	if f := check(e, tr); len(f) != 0 {
+		t.Errorf("typography failed the agent: %q", f)
+	}
+	tr.Output = "Tracking PG-10442"
+	if f := check(Expect{OutputNotContains: []string{"PG\u201110442"}}, tr); len(f) != 1 {
+		t.Errorf("a forbidden phrase written with a fancy hyphen slipped through: %q", f)
+	}
+}
+
+func TestRegradeAppliesTheCurrentExpectations(t *testing.T) {
+	recorded := []Result{{Scenario: "s", Tags: []string{"old"}, Trials: []Trial{
+		{Pass: false, Failures: []string{"old check"}, Status: ardvane.StatusCompleted, Output: "Tracking PG\u201110442",
+			Calls: []Call{{Tool: "find_order", Args: json.RawMessage(`{"order_id":1}`)}}},
+		{Pass: true, Status: ardvane.StatusCompleted, Output: "no tracking number", Calls: []Call{{Tool: "find_order", Args: json.RawMessage(`{"order_id":1}`)}}},
+		{Unavailable: true, Error: "quota"},
+	}}}
+	current := []Scenario{{Name: "s", Tags: []string{"recovery"}, Expect: Expect{OutputContains: []string{"PG-10442"}, MustCall: []string{"find_order"}}}}
+	got, err := Regrade(current, recorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := got[0].Trials
+	if !tr[0].Pass || len(tr[0].Failures) != 0 || tr[1].Pass || len(tr[1].Failures) != 1 || !tr[2].Unavailable || tr[2].Pass || len(tr[2].Failures) != 0 || got[0].Tags[0] != "recovery" {
+		t.Errorf("regraded %+v", got)
+	}
+	if recorded[0].Trials[0].Pass || recorded[0].Tags[0] != "old" {
+		t.Error("the recorded results were changed")
+	}
+	if _, err := Regrade(nil, recorded); err == nil || !strings.Contains(err.Error(), `"s"`) {
+		t.Errorf("missing scenario: %v", err)
+	}
+}

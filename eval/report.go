@@ -290,3 +290,35 @@ func avg(sum, n int) float64 {
 	}
 	return float64(sum) / float64(n)
 }
+
+// Regrade checks recorded trials again against the scenarios' current
+// expectations, without running anything: after a check is fixed, past runs
+// (a report's JSON) are re-scored for free. Every input a check uses is
+// recorded (status, failure kind, answer, calls, turns, tool calls). Trials
+// lost to the provider stay lost. A result whose scenario isn't given is an
+// error.
+func Regrade(scenarios []Scenario, results []Result) ([]Result, error) {
+	byName := make(map[string]Scenario, len(scenarios))
+	for _, sc := range scenarios {
+		byName[sc.Name] = sc
+	}
+	out := make([]Result, len(results))
+	for i, res := range results {
+		sc, ok := byName[res.Scenario]
+		if !ok {
+			return nil, fmt.Errorf("eval: no scenario named %q to regrade with", res.Scenario)
+		}
+		res.Tags = sc.Tags
+		res.Trials = slices.Clone(res.Trials)
+		for j, t := range res.Trials {
+			if t.Unavailable {
+				continue
+			}
+			t.Failures = check(sc.Expect, t)
+			t.Pass = len(t.Failures) == 0
+			res.Trials[j] = t
+		}
+		out[i] = res
+	}
+	return out, nil
+}
