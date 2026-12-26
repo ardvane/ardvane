@@ -26,8 +26,8 @@ Thank you for contributing to Ardvane (the "Project"). This agreement makes clea
 
 **7. Telling us about changes.** You agree to tell us if you become aware of any facts or circumstances that would make these representations inaccurate.
 
-**How to sign:** when you open your first pull request, a bot asks you to post this comment:
+**How to sign:** on your first pull request, post this comment:
 
 > I have read the CLA Document and I hereby sign the CLA
 
-Your GitHub username, the date and the pull request are recorded. You sign once, for all your future Contributions.
+The comment itself is the record: it carries your GitHub username, the date and the pull request, and a maintainer checks it before merging. You sign once, for all your future Contributions.

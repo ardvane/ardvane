@@ -6,7 +6,7 @@ Thank you for helping with Ardvane. Bug reports, ideas and pull requests are wel
 
 - **Bigger changes: open an issue first**, so we can agree on the approach before you spend time on it. Small fixes can go straight to a pull request.
 - **Security issues: don't open a public issue.** See [SECURITY.md](SECURITY.md).
-- **Sign the CLA once.** Ardvane uses a [Contributor License Agreement](CLA.md). Authors keep the copyright to their contributions (see [AUTHORS](AUTHORS)), and the CLA lets the project keep its licensing options open. When you open your first pull request, a bot asks you to sign by posting one comment.
+- **Sign the CLA once.** Ardvane uses a [Contributor License Agreement](CLA.md). Authors keep the copyright to their contributions (see [AUTHORS](AUTHORS)), and the CLA lets the project keep its licensing options open. You sign by posting one comment on your first pull request (see [CLA.md](CLA.md#how-to-sign)); a maintainer confirms it before merging.
 - **Add yourself to [AUTHORS](AUTHORS)** in your first pull request if you like.
 
 ## Branches and pull requests

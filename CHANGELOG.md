@@ -5,6 +5,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ## [Unreleased]
 
 ### Changed
+- The CLA is now confirmed by a maintainer instead of a bot. GitHub blocks the `pull_request_target` trigger on public repositories by default, so the CLA Assistant workflow failed at startup on every pull request and never ran. Signing is unchanged: one comment on your first pull request.
 - When an approval is declined, the model is now told that this was a decision, not an error, and not to retry it or get the same result another way (another tool or other arguments). The baseline eval caught a model reading the old message ("the call was rejected") as a technical failure and issuing store credit instead of the declined refund. On `declined-refund` with Gemini flash-lite (10 trials each) success went from 30% to 100% (ADR-0010).
 
 ### Added
