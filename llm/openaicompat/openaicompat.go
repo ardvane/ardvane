@@ -2,8 +2,9 @@
 // format, which many providers and local runtimes speak: OpenAI, DeepSeek,
 // Qwen (DashScope), Ollama, vLLM, OpenRouter and others.
 //
-// Reasoning-model features specific to OpenAI (reasoning items carried across
-// tool calls) need the Responses API, which gets its own adapter.
+// OpenAI's reasoning models need their reasoning items carried across tool
+// calls, which this format can't do: use llm/openai (the Responses API) for
+// them.
 package openaicompat
 
 import (
@@ -19,6 +20,7 @@ import (
 
 	"github.com/ardvane/ardvane/llm"
 	"github.com/ardvane/ardvane/llm/internal/httpx"
+	"github.com/ardvane/ardvane/llm/internal/oaierr"
 )
 
 // Preset describes one provider that speaks this wire format.
@@ -400,61 +402,7 @@ func decodeResponse(w chatResponse, provider string) (llm.Response, error) {
 	}, nil
 }
 
-func (c *Client) decodeError(resp httpx.Response) error {
-	e := &llm.Error{
-		Provider:   c.p.Name,
-		Status:     resp.Status,
-		Kind:       httpx.KindForStatus(resp.Status),
-		RetryAfter: httpx.RetryAfter(resp.Header, time.Now()),
-	}
-	// Usual shape: {"error": {"message", "type", "code"}}; some servers send
-	// {"error": "text"}; code may be a string or a number.
-	var w struct {
-		Error json.RawMessage `json:"error"`
-	}
-	if json.Unmarshal(resp.Body, &w) != nil || len(w.Error) == 0 {
-		e.Message = httpx.Snippet(resp.Body, 200)
-		return e
-	}
-	var detail struct {
-		Message string          `json:"message"`
-		Type    string          `json:"type"`
-		Code    json.RawMessage `json:"code"`
-	}
-	var text string
-	if json.Unmarshal(w.Error, &text) == nil {
-		detail.Message = text
-	} else if json.Unmarshal(w.Error, &detail) != nil {
-		e.Message = httpx.Snippet(resp.Body, 200)
-		return e
-	}
-	e.Message = detail.Message
-	var code string
-	_ = json.Unmarshal(detail.Code, &code)
-	msg := strings.ToLower(detail.Message)
-	switch {
-	case isQuotaCode(code) || isQuotaCode(detail.Type):
-		e.Kind = llm.ErrQuota
-	case code == "context_length_exceeded" || strings.Contains(msg, "maximum context length") || strings.Contains(msg, "context length"):
-		e.Kind = llm.ErrContextLength
-	case code == "model_not_found" || (resp.Status == http.StatusNotFound && strings.Contains(msg, "model")):
-		e.Kind = llm.ErrModelNotFound
-	case code == "invalid_api_key":
-		e.Kind = llm.ErrAuth
-	}
-	return e
-}
-
-// isQuotaCode reports errors that waiting won't fix: no credit left or a
-// spend limit reached. OpenAI sends these as 429, the rate-limit status.
-func isQuotaCode(code string) bool {
-	switch code {
-	case "insufficient_quota", "credit_balance_exhausted", "organization_spend_limit_exceeded",
-		"project_spend_limit_exceeded", "organization_usage_limit_exceeded":
-		return true
-	}
-	return false
-}
+func (c *Client) decodeError(resp httpx.Response) error { return oaierr.Decode(c.p.Name, resp) }
 
 // reasoningText joins the message's thinking text.
 func reasoningText(m llm.Message) string {

@@ -191,7 +191,8 @@ func (h *harness) run(ctx context.Context, args ...string) (int, string, string)
 	code := Main(ctx, args, Env{
 		Stdin: strings.NewReader(h.stdin), Stdout: &out, Stderr: &errOut,
 		Getenv: func(k string) string {
-			return map[string]string{"OPENAI_API_KEY": "test-key-not-real"}[k]
+			// The fake server speaks Chat Completions.
+			return map[string]string{"OPENAI_API_KEY": "test-key-not-real", "ARDVANE_OPENAI_API": "chat"}[k]
 		},
 		Dir: h.dir, Home: filepath.Dir(h.dir), Interactive: h.interactive, Version: "test",
 		Auto:  []auto.Option{auto.WithBaseURL("openai", h.srv.URL+"/v1")},
