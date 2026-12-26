@@ -118,18 +118,15 @@ func (c *Client) ListModels(ctx context.Context) ([]llm.ModelInfo, error) {
 			return nil, decodeError(resp)
 		}
 		var w struct {
-			Data []struct {
-				ID          string `json:"id"`
-				DisplayName string `json:"display_name"`
-			} `json:"data"`
-			HasMore bool   `json:"has_more"`
-			LastID  string `json:"last_id"`
+			Data    []wireModel `json:"data"`
+			HasMore bool        `json:"has_more"`
+			LastID  string      `json:"last_id"`
 		}
 		if err := json.Unmarshal(resp.Body, &w); err != nil {
 			return nil, &llm.Error{Provider: providerName, Kind: llm.ErrServer, Message: "malformed model list", Err: err}
 		}
 		for _, m := range w.Data {
-			models = append(models, llm.ModelInfo{ID: m.ID, DisplayName: m.DisplayName})
+			models = append(models, m.info())
 		}
 		if !w.HasMore || w.LastID == "" {
 			return models, nil
@@ -137,6 +134,63 @@ func (c *Client) ListModels(ctx context.Context) ([]llm.ModelInfo, error) {
 		after = w.LastID
 	}
 	return models, nil
+}
+
+// DescribeModel looks one model up: its limits and the capabilities the
+// Models API reports.
+func (c *Client) DescribeModel(ctx context.Context, model string) (llm.ModelInfo, error) {
+	resp, err := httpx.Do(ctx, c.hc, providerName, http.MethodGet, c.baseURL+"/v1/models/"+url.PathEscape(model), c.header(), nil)
+	if err != nil {
+		return llm.ModelInfo{}, err
+	}
+	if resp.Status != http.StatusOK {
+		return llm.ModelInfo{}, decodeError(resp)
+	}
+	var w wireModel
+	if err := json.Unmarshal(resp.Body, &w); err != nil {
+		return llm.ModelInfo{}, &llm.Error{Provider: providerName, Kind: llm.ErrServer, Message: "malformed model", Err: err}
+	}
+	return w.info(), nil
+}
+
+// wireModel is a Models API entry. Capability flags the API leaves out
+// stay unknown.
+type wireModel struct {
+	ID             string `json:"id"`
+	DisplayName    string `json:"display_name"`
+	MaxInputTokens int    `json:"max_input_tokens"`
+	MaxTokens      int    `json:"max_tokens"`
+	Capabilities   *struct {
+		StructuredOutputs wireFlag `json:"structured_outputs"`
+		Thinking          wireFlag `json:"thinking"`
+		ImageInput        wireFlag `json:"image_input"`
+		PDFInput          wireFlag `json:"pdf_input"`
+	} `json:"capabilities"`
+}
+
+type wireFlag struct {
+	Supported *bool `json:"supported"`
+}
+
+func (f wireFlag) support() llm.Support {
+	if f.Supported == nil {
+		return llm.SupportUnknown
+	}
+	return llm.SupportOf(*f.Supported)
+}
+
+func (m wireModel) info() llm.ModelInfo {
+	// Every Messages API model takes client tools; the Models API doesn't
+	// list that because it is never false.
+	info := llm.ModelInfo{ID: m.ID, DisplayName: m.DisplayName, InputTokenLimit: m.MaxInputTokens, OutputTokenLimit: m.MaxTokens,
+		Capabilities: llm.Capabilities{Tools: llm.Supported}}
+	if c := m.Capabilities; c != nil {
+		info.Capabilities.StructuredOutput = c.StructuredOutputs.support()
+		info.Capabilities.Thinking = c.Thinking.support()
+		info.Capabilities.ImageInput = c.ImageInput.support()
+		info.Capabilities.PDFInput = c.PDFInput.support()
+	}
+	return info
 }
 
 // --- wire format ---

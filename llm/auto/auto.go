@@ -289,9 +289,18 @@ func (c *config) chooseModel(ctx context.Context, p provider, client llm.Client)
 
 	var tried []string
 	var errs []error
+	describer, _ := client.(llm.ModelDescriber)
 	for _, id := range candidates(models, p.prefs) {
 		if len(tried) == maxProbes {
 			break
+		}
+		// An agent needs tools: skip a model that reports it has none
+		// (Ollama does, for example for deepseek-r1). Unknown is tried.
+		if describer != nil {
+			if info, err := describer.DescribeModel(ctx, id); err == nil && info.Capabilities.Tools == llm.Unsupported {
+				errs = append(errs, fmt.Errorf("%s doesn't support tools", id))
+				continue
+			}
 		}
 		tried = append(tried, id)
 		err := llm.ProbeModel(ctx, client, id, c.probeTimeout)
@@ -302,6 +311,13 @@ func (c *config) chooseModel(ctx context.Context, p provider, client llm.Client)
 			return "", context.Cause(ctx)
 		}
 		errs = append(errs, err)
+	}
+	if len(tried) == 0 {
+		hint := ""
+		if p.name == "ollama" {
+			hint = " (pull one that does, for example: ollama pull llama3.2)"
+		}
+		return "", fmt.Errorf("auto: no %s model supports tools, which the agent needs%s: %w", p.name, hint, errors.Join(errs...))
 	}
 	return "", fmt.Errorf("auto: no %s model answered (tried %s; set ARDVANE_MODEL to choose one): %w",
 		p.name, strings.Join(tried, ", "), errors.Join(errs...))

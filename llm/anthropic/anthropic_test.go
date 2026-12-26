@@ -259,7 +259,8 @@ func TestListModelsPaginates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []llm.ModelInfo{{ID: "claude-a", DisplayName: "A"}, {ID: "claude-b", DisplayName: "B"}}
+	tools := llm.Capabilities{Tools: llm.Supported}
+	want := []llm.ModelInfo{{ID: "claude-a", DisplayName: "A", Capabilities: tools}, {ID: "claude-b", DisplayName: "B", Capabilities: tools}}
 	if !reflect.DeepEqual(models, want) {
 		t.Errorf("models = %+v", models)
 	}
@@ -300,5 +301,34 @@ func TestDeadlineAndCancel(t *testing.T) {
 	cancel()
 	if _, err := c.Chat(ctx, req); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
+// The Models API's capability flags and limits become ModelInfo; flags it
+// leaves out stay unknown.
+func TestDescribeModelReadsCapabilities(t *testing.T) {
+	c, got, _ := fake(t, 200, `{"id":"claude-x","display_name":"X","max_input_tokens":200000,"max_tokens":64000,
+	 "capabilities":{"structured_outputs":{"supported":true},"thinking":{"supported":false,"types":{}},"image_input":{"supported":true},"batch":{"supported":true}}}`, nil)
+	info, err := c.DescribeModel(context.Background(), "claude-x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := llm.ModelInfo{ID: "claude-x", DisplayName: "X", InputTokenLimit: 200000, OutputTokenLimit: 64000, Capabilities: llm.Capabilities{
+		Tools: llm.Supported, StructuredOutput: llm.Supported, Thinking: llm.Unsupported, ImageInput: llm.Supported}}
+	if info != want {
+		t.Errorf("info %+v", info)
+	}
+	if got.method != "GET" || got.path != "/v1/models/claude-x" || got.header.Get("x-api-key") != testKey {
+		t.Errorf("request %s %s", got.method, got.path)
+	}
+	for status, kind := range map[int]llm.ErrorKind{404: llm.ErrModelNotFound, 200: llm.ErrServer} {
+		body := `{"type":"error","error":{"type":"not_found_error","message":"model: claude-nope"}}`
+		if status == 200 {
+			body = `{not json`
+		}
+		c, _, _ := fake(t, status, body, nil)
+		if _, err := c.DescribeModel(context.Background(), "claude-nope"); llm.KindOf(err) != kind {
+			t.Errorf("status %d: %v", status, err)
+		}
 	}
 }

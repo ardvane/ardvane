@@ -40,7 +40,7 @@ Design principle 17: providers keep shipping harness features server-side, and A
 ## Consequences
 - Typed results work on every provider today, with constrained decoding where it exists.
 - **Live verification so far:** only Gemini and Ollama can be checked with the keys at hand. The Anthropic and OpenAI encodings follow their current reference docs and are covered by wire-format tests, but haven't been seen working live. The Auto fallback limits the damage if either is wrong.
-- Adapters now declare support per model (`NativeOutput(model)`). M2's capability registry will fold this into a wider description of each model (context window, output limit, thinking, vision, caching).
+- Adapters declare native support per model (`NativeOutput(model)`). The capability registry that followed (`llm.Describe`, `ModelInfo.Capabilities`) follows the same policy: what the provider reports at run time comes first, the host's own `ModelTable` goes on top, and anything neither knows stays **unknown**, never guessed. A limit that would overstate what a request can use is left unknown too (Ollama's trained context length, see [docs/learn/model-layer.md](../learn/model-layer.md)).
 
 ## Measurement
 - **Unit tests** (scripted model) cover:

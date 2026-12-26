@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,6 +39,10 @@ type Preset struct {
 	// document json_object (DeepSeek) or don't document it clearly; those
 	// use llm/structured's portable mode.
 	JSONSchemaOutput bool
+	// OllamaShow means the server is Ollama, whose native /api/show (next
+	// to the /v1 base URL) reports each model's capabilities and context
+	// length without loading it.
+	OllamaShow bool
 }
 
 // OpenAI is api.openai.com.
@@ -58,7 +63,7 @@ func Qwen() Preset {
 
 // Ollama is a local Ollama server on its default port.
 func Ollama() Preset {
-	return Preset{Name: "ollama", BaseURL: "http://localhost:11434/v1", KeyOptional: true}
+	return Preset{Name: "ollama", BaseURL: "http://localhost:11434/v1", KeyOptional: true, OllamaShow: true}
 }
 
 // Client talks to a Chat Completions endpoint. It is safe for concurrent use.
@@ -424,3 +429,49 @@ func ptr(s string) *string { return &s }
 // NativeOutput reports whether the preset's server accepts JSON Schema
 // structured output (Preset.JSONSchemaOutput).
 func (c *Client) NativeOutput(string) bool { return c.p.JSONSchemaOutput }
+
+// DescribeModel looks one model up. Ollama reports capabilities
+// (/api/show); other servers only list model IDs, so their capabilities
+// stay unknown.
+//
+// Ollama's reported context_length is what the model was trained for, not
+// the window the server runs it with (OLLAMA_CONTEXT_LENGTH, 4096 by
+// default), so InputTokenLimit is left unknown rather than overstated.
+func (c *Client) DescribeModel(ctx context.Context, model string) (llm.ModelInfo, error) {
+	if !c.p.OllamaShow {
+		list, err := c.ListModels(ctx)
+		if err != nil {
+			return llm.ModelInfo{}, err
+		}
+		for _, m := range list {
+			if m.ID == model {
+				return m, nil
+			}
+		}
+		return llm.ModelInfo{}, &llm.Error{Provider: c.p.Name, Kind: llm.ErrModelNotFound, Message: "model " + model + " is not listed"}
+	}
+	root := strings.TrimSuffix(c.p.BaseURL, "/v1")
+	resp, err := httpx.Do(ctx, c.hc, c.p.Name, http.MethodPost, root+"/api/show", c.header(), map[string]string{"model": model})
+	if err != nil {
+		return llm.ModelInfo{}, err
+	}
+	if resp.Status != http.StatusOK {
+		e := c.decodeError(resp)
+		if resp.Status == http.StatusNotFound {
+			e = &llm.Error{Provider: c.p.Name, Kind: llm.ErrModelNotFound, Status: resp.Status, Message: "model " + model + " is not pulled"}
+		}
+		return llm.ModelInfo{}, e
+	}
+	var w struct {
+		Capabilities []string `json:"capabilities"`
+	}
+	if err := json.Unmarshal(resp.Body, &w); err != nil {
+		return llm.ModelInfo{}, &llm.Error{Provider: c.p.Name, Kind: llm.ErrServer, Message: "malformed model details", Err: err}
+	}
+	info := llm.ModelInfo{ID: model}
+	if w.Capabilities != nil {
+		has := func(s string) llm.Support { return llm.SupportOf(slices.Contains(w.Capabilities, s)) }
+		info.Capabilities = llm.Capabilities{Tools: has("tools"), Thinking: has("thinking"), ImageInput: has("vision")}
+	}
+	return info, nil
+}

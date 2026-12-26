@@ -360,3 +360,34 @@ func TestStructuredOutputIsSentAsResponseJSONSchema(t *testing.T) {
 	json.Unmarshal(got.body, &body)
 	jsonEqual(t, body.GenerationConfig, `{"responseMimeType":"application/json","responseJsonSchema":{"type":"object","properties":{"a":{"type":"integer","minimum":1}}}}`)
 }
+
+func TestDescribeModel(t *testing.T) {
+	c, got, _ := fake(t, 200, `{"name":"models/gemini-x","displayName":"X","inputTokenLimit":1048576,"outputTokenLimit":65536,"thinking":true,"supportedGenerationMethods":["generateContent"]}`)
+	info, err := c.DescribeModel(context.Background(), "models/gemini-x")
+	want := llm.ModelInfo{ID: "gemini-x", DisplayName: "X", InputTokenLimit: 1048576, OutputTokenLimit: 65536, Capabilities: llm.Capabilities{Thinking: llm.Supported}}
+	if err != nil || info != want {
+		t.Fatalf("%v %+v", err, info)
+	}
+	if got.method != "GET" || got.path != "/v1beta/models/gemini-x" || strings.Contains(got.rawQuery, testKey) {
+		t.Errorf("request %s %s?%s", got.method, got.path, got.rawQuery)
+	}
+	// No thinking field: unknown, not "no".
+	c, _, _ = fake(t, 200, `{"name":"models/old","thinking":false}`)
+	if info, _ := c.DescribeModel(context.Background(), "old"); info.Capabilities.Thinking != llm.Unsupported {
+		t.Errorf("thinking false: %+v", info)
+	}
+	c, _, _ = fake(t, 200, `{"name":"models/plain"}`)
+	if info, _ := c.DescribeModel(context.Background(), "plain"); info.Capabilities.Thinking != llm.SupportUnknown {
+		t.Errorf("thinking absent: %+v", info)
+	}
+	for status, kind := range map[int]llm.ErrorKind{404: llm.ErrModelNotFound, 200: llm.ErrServer} {
+		body := `{"error":{"code":404,"message":"models/nope is not found","status":"NOT_FOUND"}}`
+		if status == 200 {
+			body = `{not json`
+		}
+		c, _, _ := fake(t, status, body)
+		if _, err := c.DescribeModel(context.Background(), "nope"); llm.KindOf(err) != kind {
+			t.Errorf("status %d: %v", status, err)
+		}
+	}
+}
