@@ -33,6 +33,30 @@ type Request struct {
 	// Temperature is nil to use the provider default. Many current models
 	// (newer Claude models, OpenAI reasoning models) reject any value.
 	Temperature *float64 `json:"temperature,omitempty"`
+	// Output asks the provider to constrain the reply to one JSON value
+	// matching a schema (structured output). Only adapters reporting
+	// NativeOutput support for the model accept it; the others refuse the
+	// request. Use package llm/structured, which works on every provider
+	// and validates the reply either way.
+	Output *OutputFormat `json:"output,omitempty"`
+}
+
+// OutputFormat is a JSON Schema the reply must follow.
+type OutputFormat struct {
+	// Name identifies the format to providers that want one: letters,
+	// digits, "_" and "-", at most 64.
+	Name string `json:"name"`
+	// Schema is a JSON Schema object.
+	Schema json.RawMessage `json:"schema"`
+}
+
+// NativeOutput is implemented by adapters that can send Request.Output to
+// the provider, which then constrains decoding to the schema. It reports
+// what the adapter believes; a provider can still refuse a schema or a
+// model (ErrInvalidRequest), which llm/structured answers by falling back
+// to its portable mode.
+type NativeOutput interface {
+	NativeOutput(model string) bool
 }
 
 // StopReason says why the model stopped.
@@ -92,6 +116,19 @@ func (r Request) Validate() error {
 	if r.MaxTokens < 0 {
 		return fmt.Errorf("max_tokens must not be negative")
 	}
+	if o := r.Output; o != nil {
+		if !validOutputName(o.Name) {
+			return fmt.Errorf("output name %q must be 1 to 64 letters, digits, '_' or '-'", o.Name)
+		}
+		if !isJSONObject(o.Schema) {
+			return fmt.Errorf("output schema must be a JSON object")
+		}
+		if len(r.Tools) > 0 {
+			// Providers differ on mixing the two; refuse it until a
+			// portable meaning is defined.
+			return fmt.Errorf("a request can't have both tools and an output format")
+		}
+	}
 	seen := make(map[string]bool, len(r.Tools))
 	for _, t := range r.Tools {
 		if t.Name == "" {
@@ -130,4 +167,16 @@ func (r Request) Validate() error {
 		return fmt.Errorf("first message must be from the user, got %s", r.Messages[0].Role)
 	}
 	return nil
+}
+
+func validOutputName(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for _, c := range s {
+		if !(c == '_' || c == '-' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+			return false
+		}
+	}
+	return true
 }

@@ -306,3 +306,35 @@ func TestNetworkFailure(t *testing.T) {
 		t.Fatalf("err = %v, want retryable network error", err)
 	}
 }
+
+func TestStructuredOutputWhereThePresetSupportsIt(t *testing.T) {
+	schema := json.RawMessage(`{"type":"object","properties":{"a":{"type":"integer"}}}`)
+	req := llm.Request{Model: "m", Messages: []llm.Message{llm.UserText("hi")}, Output: &llm.OutputFormat{Name: "my_format", Schema: schema}}
+	c, got, _ := fake(t, OpenAI(), testKey, 200, okBody, nil)
+	if !c.NativeOutput("m") {
+		t.Error("OpenAI preset should report native output")
+	}
+	if _, err := c.Chat(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		ResponseFormat json.RawMessage `json:"response_format"`
+	}
+	json.Unmarshal(got.body, &body)
+	jsonEqual(t, body.ResponseFormat, `{"type":"json_schema","json_schema":{"name":"my_format","schema":{"type":"object","properties":{"a":{"type":"integer"}}},"strict":false}}`)
+
+	for _, p := range []Preset{DeepSeek(), Qwen(), Ollama()} {
+		c, _, calls := fake(t, p, testKey, 200, okBody, nil)
+		_, err := c.Chat(context.Background(), req)
+		if c.NativeOutput("m") || llm.KindOf(err) != llm.ErrInvalidRequest || calls.Load() != 0 {
+			t.Errorf("%s: native %v, err %v, %d calls", p.Name, c.NativeOutput("m"), err, calls.Load())
+		}
+	}
+	// No output format, no response_format field.
+	c, got, _ = fake(t, OpenAI(), testKey, 200, okBody, nil)
+	req.Output = nil
+	c.Chat(context.Background(), req)
+	if strings.Contains(string(got.body), "response_format") {
+		t.Errorf("response_format sent without an output format: %s", got.body)
+	}
+}

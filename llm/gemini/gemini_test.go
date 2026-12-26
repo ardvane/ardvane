@@ -343,3 +343,20 @@ func TestListModelsFiltersAndPaginates(t *testing.T) {
 		t.Errorf("err = %v, want auth", err)
 	}
 }
+
+func TestStructuredOutputIsSentAsResponseJSONSchema(t *testing.T) {
+	c, got, _ := fake(t, 200, okBody)
+	if !c.NativeOutput("any") {
+		t.Error("NativeOutput false")
+	}
+	req := simpleRequest()
+	req.Output = &llm.OutputFormat{Name: "x", Schema: json.RawMessage(`{"$schema":"s","$id":"i","type":"object","properties":{"a":{"type":"integer","minimum":1}}}`)}
+	if _, err := c.Chat(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		GenerationConfig json.RawMessage `json:"generationConfig"`
+	}
+	json.Unmarshal(got.body, &body)
+	jsonEqual(t, body.GenerationConfig, `{"responseMimeType":"application/json","responseJsonSchema":{"type":"object","properties":{"a":{"type":"integer","minimum":1}}}}`)
+}

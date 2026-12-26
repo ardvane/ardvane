@@ -37,6 +37,9 @@ var allowedDeps = map[string][]string{
 	"golang.org/x/sync/": {},
 	// Official MCP SDK (ADR-0002), confined to the MCP client package.
 	"github.com/modelcontextprotocol/go-sdk/": {modulePath + "/tools/mcp"},
+	// JSON Schema inference from Go types and validation of model replies
+	// (ADR-0011). Already in the build through the MCP SDK, so no new module.
+	"github.com/google/jsonschema-go/": {modulePath + "/llm/structured"},
 }
 
 // allowedTestDeps may only be imported from _test.go files. Production code

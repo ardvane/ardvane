@@ -126,6 +126,24 @@ func TestRequestValidate(t *testing.T) {
 				Message{Role: RoleAssistant, Parts: []Part{ToolCallPart(call("c1", "search")), ToolCallPart(call("c1", "search"))}},
 			)
 		}, `duplicate tool call id "c1"`},
+		{"output format", func(r *Request) {
+			r.Tools = nil
+			r.Output = &OutputFormat{Name: "order_summary-2", Schema: json.RawMessage(`{"type":"object"}`)}
+		}, ""},
+		{"output name bad", func(r *Request) {
+			r.Tools = nil
+			r.Output = &OutputFormat{Name: "has space", Schema: json.RawMessage(`{"type":"object"}`)}
+		}, "output name"},
+		{"output name empty", func(r *Request) { r.Tools = nil; r.Output = &OutputFormat{Schema: json.RawMessage(`{}`)} }, "output name"},
+		{"output name too long", func(r *Request) {
+			r.Tools = nil
+			r.Output = &OutputFormat{Name: strings.Repeat("a", 65), Schema: json.RawMessage(`{}`)}
+		}, "output name"},
+		{"output schema not object", func(r *Request) {
+			r.Tools = nil
+			r.Output = &OutputFormat{Name: "x", Schema: json.RawMessage(`[]`)}
+		}, "output schema must be a JSON object"},
+		{"output with tools", func(r *Request) { r.Output = &OutputFormat{Name: "x", Schema: json.RawMessage(`{}`)} }, "both tools and an output format"},
 		{"starts with assistant", func(r *Request) {
 			r.Messages = []Message{{Role: RoleAssistant, Parts: []Part{TextPart("hi")}}}
 		}, "first message must be from the user"},
