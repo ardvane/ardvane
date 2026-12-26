@@ -57,6 +57,7 @@ type Engine struct {
 	limiter      Limiter
 	pricing      llm.PriceTable
 	retry        RetryPolicy
+	toolRetry    ToolRetryPolicy
 	logger       *slog.Logger
 	maxTurns     int
 	modelTimeout time.Duration
@@ -88,6 +89,10 @@ func WithPricing(t llm.PriceTable) Option { return func(e *Engine) { e.pricing =
 
 // WithRetry sets the retry policy for model calls.
 func WithRetry(p RetryPolicy) Option { return func(e *Engine) { e.retry = p } }
+
+// WithToolRetry sets the retry policy for tool calls that fail with a
+// temporary error (see ToolRetryPolicy). MaxAttempts 1 turns it off.
+func WithToolRetry(p ToolRetryPolicy) Option { return func(e *Engine) { e.toolRetry = p } }
 
 // WithLogger sets where failures are logged (default slog.Default()).
 func WithLogger(l *slog.Logger) Option { return func(e *Engine) { e.logger = l } }
@@ -124,6 +129,7 @@ func New(client llm.Client, store Store, opts ...Option) (*Engine, error) {
 		sink:         nopSink{},
 		limiter:      noLimiter{},
 		retry:        DefaultRetryPolicy(),
+		toolRetry:    DefaultToolRetryPolicy(),
 		logger:       slog.Default(),
 		maxTurns:     DefaultMaxTurns,
 		modelTimeout: DefaultModelTimeout,
@@ -148,6 +154,7 @@ func New(client llm.Client, store Store, opts ...Option) (*Engine, error) {
 		e.maxTurns = DefaultMaxTurns
 	}
 	e.retry = e.retry.normalized()
+	e.toolRetry = e.toolRetry.normalized()
 	if err := e.budget.validate(); err != nil {
 		return nil, fmt.Errorf("ardvane: WithBudget: %w", err)
 	}

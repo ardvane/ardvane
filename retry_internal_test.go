@@ -44,6 +44,33 @@ func TestRetryPolicyNormalized(t *testing.T) {
 	}
 }
 
+func TestToolRetryPolicyNormalized(t *testing.T) {
+	p := ToolRetryPolicy{MaxAttempts: 0, Budget: -1, BaseDelay: 0, MaxDelay: 0}.normalized()
+	if p.MaxAttempts != 1 || p.Budget != 0 || p.BaseDelay != 500*time.Millisecond || p.MaxDelay != 500*time.Millisecond {
+		t.Errorf("normalized = %+v", p)
+	}
+	if d := DefaultToolRetryPolicy(); d.MaxAttempts != 3 || d.Budget != 10 || d.BaseDelay != 500*time.Millisecond || d.MaxDelay != 5*time.Second {
+		t.Errorf("default = %+v", d)
+	}
+	if p := (ToolRetryPolicy{MaxAttempts: 5, Budget: 2, BaseDelay: time.Second, MaxDelay: time.Minute}).normalized(); p.MaxAttempts != 5 || p.Budget != 2 || p.MaxDelay != time.Minute {
+		t.Errorf("a valid policy changed: %+v", p)
+	}
+}
+
+func TestBackoffGrowsAndIsCapped(t *testing.T) {
+	for range 50 {
+		if d := backoff(100*time.Millisecond, time.Second, 1); d < 50*time.Millisecond || d > 100*time.Millisecond {
+			t.Fatalf("first wait %s, want 50-100ms", d)
+		}
+		if d := backoff(100*time.Millisecond, time.Second, 3); d < 200*time.Millisecond || d > 400*time.Millisecond {
+			t.Fatalf("third wait %s, want 200-400ms", d)
+		}
+		if d := backoff(100*time.Millisecond, time.Second, 40); d < 500*time.Millisecond || d > time.Second {
+			t.Fatalf("capped wait %s, want 0.5-1s", d)
+		}
+	}
+}
+
 func TestSleepStopsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

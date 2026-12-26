@@ -96,6 +96,9 @@ type ToolInfo struct {
 	Replayed bool       `json:"replayed,omitempty"`
 	// InDoubt means the call was cut off by a crash and not run again.
 	InDoubt bool `json:"in_doubt,omitempty"`
+	// Attempts is how many times the call was tried, when the engine
+	// retried a temporary failure (see ToolRetryPolicy); unset means once.
+	Attempts int `json:"attempts,omitempty"`
 	// Error is set when the call failed outside the tool's own logic
 	// (timeout, panic, source failure); see tools.Outcome.
 	Error string `json:"error,omitempty"`

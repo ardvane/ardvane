@@ -389,7 +389,7 @@ func mockSource(mocks []MockTool, rec *recorder) (*tools.Static, error) {
 					}
 					res = tools.Result{Content: r.Result, IsError: r.IsError}
 					if r.FailFirst > 0 && rec.fail(m.Name, i) <= r.FailFirst {
-						res = tools.Result{IsError: true, Content: fmt.Sprintf("%s is temporarily unavailable. Try again.", m.Name)}
+						res = tools.Temporaryf("%s is temporarily unavailable. Try again.", m.Name)
 					}
 					break
 				}

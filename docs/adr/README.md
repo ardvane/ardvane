@@ -16,6 +16,7 @@ One file per decision: `NNNN-short-title.md`, numbered in order, never renumbere
 | [0010](0010-evals.md) | Evals: scenarios, trajectory checks, pass^k and replay | Accepted |
 | [0011](0011-provider-native-vs-portable.md) | Provider-native vs portable features, starting with structured output | Accepted |
 | [0012](0012-streaming-for-stall-detection.md) | Stream under the hood to detect stalled providers | Accepted |
+| [0013](0013-retry-temporary-tool-errors.md) | The harness retries temporary tool errors when repeating is safe | Accepted |
 
 ## Template
 
