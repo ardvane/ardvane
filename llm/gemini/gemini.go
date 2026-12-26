@@ -21,6 +21,10 @@ import (
 	"github.com/ardvane/ardvane/llm/internal/httpx"
 )
 
+// foreignCallSignature is Google's documented stand-in signature for
+// function calls Gemini didn't produce.
+const foreignCallSignature = "skip_thought_signature_validator"
+
 const (
 	// DefaultBaseURL is the Gemini API endpoint, including the API version.
 	DefaultBaseURL = "https://generativelanguage.googleapis.com/v1beta"
@@ -330,6 +334,17 @@ func encodeRequest(req llm.Request) (wireRequest, error) {
 }
 
 func encodeParts(parts []llm.Part) []wirePart {
+	// Gemini signs the first function call of each step. A step with no
+	// signed call wasn't written by Gemini (another model wrote it, or its
+	// signatures were stripped for a model switch), and Gemini 3 refuses it
+	// (400, checked 2026-12-26) unless its first call carries Google's
+	// documented stand-in signature.
+	foreign := true
+	for _, p := range parts {
+		if p.Type == llm.PartToolCall && p.ToolCall.Signature != "" {
+			foreign = false
+		}
+	}
 	var out []wirePart
 	for _, p := range parts {
 		switch p.Type {
@@ -351,9 +366,13 @@ func encodeParts(parts []llm.Part) []wirePart {
 			if len(args) == 0 {
 				args = json.RawMessage(`{}`)
 			}
+			sig := c.Signature // required back on Gemini 3 tool loops
+			if foreign {
+				sig, foreign = foreignCallSignature, false
+			}
 			out = append(out, wirePart{
 				FunctionCall:     &functionCall{ID: realID(c.ID), Name: c.Name, Args: args},
-				ThoughtSignature: c.Signature, // required back on Gemini 3 tool loops
+				ThoughtSignature: sig,
 			})
 		case llm.PartToolResult:
 			r := p.ToolResult

@@ -223,3 +223,25 @@ func checkErr(t *testing.T, err error, want string) {
 		t.Fatalf("error %q does not contain %q", err, want)
 	}
 }
+
+func TestWithoutProviderState(t *testing.T) {
+	m := Message{Role: RoleAssistant, Origin: "primary", Parts: []Part{
+		ThinkingPart(Thinking{Text: "plan", Signature: "sig-a"}),
+		TextPart("Checking."),
+		ToolCallPart(ToolCall{ID: "c1", Name: "f", Arguments: json.RawMessage(`{}`), Signature: "sig-b"}),
+		ToolCallPart(ToolCall{ID: "c2", Name: "f", Arguments: json.RawMessage(`{}`)}),
+	}}
+	got := m.WithoutProviderState()
+	if got.Origin != "primary" || got.Role != RoleAssistant || len(got.Parts) != 3 {
+		t.Fatalf("got %+v", got)
+	}
+	if got.Parts[0].Text != "Checking." || got.Parts[1].ToolCall.Signature != "" || got.Parts[1].ToolCall.ID != "c1" || got.Parts[2].ToolCall.ID != "c2" {
+		t.Errorf("parts %+v", got.Parts)
+	}
+	if m.Parts[2].ToolCall.Signature != "sig-b" || len(m.Parts) != 4 {
+		t.Error("the original message was changed")
+	}
+	if only := (Message{Role: RoleAssistant, Parts: []Part{ThinkingPart(Thinking{Signature: "s", Redacted: true})}}).WithoutProviderState(); len(only.Parts) != 0 {
+		t.Errorf("thinking-only message kept parts: %+v", only.Parts)
+	}
+}

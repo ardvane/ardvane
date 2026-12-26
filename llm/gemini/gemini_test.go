@@ -105,6 +105,57 @@ func TestModelsPrefixIsAccepted(t *testing.T) {
 
 // Lesson: Gemini 3 needs each functionCall's thought signature sent back in
 // the tool loop, and tool schemas must not carry $schema/additionalProperties.
+// A step Gemini didn't write has no signed call; Gemini 3 refuses it unless
+// the first call carries Google's stand-in signature. Steps Gemini wrote
+// are left as they are.
+func TestForeignToolCallsGetTheStandInSignature(t *testing.T) {
+	c, got, _ := fake(t, 200, okBody)
+	call := func(id, sig string) llm.Part {
+		return llm.ToolCallPart(llm.ToolCall{ID: id, Name: "f", Arguments: json.RawMessage(`{}`), Signature: sig})
+	}
+	req := llm.Request{Model: "gemini-test", Messages: []llm.Message{
+		llm.UserText("go"),
+		{Role: llm.RoleAssistant, Parts: []llm.Part{llm.TextPart("Two calls."), call("a", ""), call("b", "")}},
+		{Role: llm.RoleTool, Parts: []llm.Part{
+			llm.ToolResultPart(llm.ToolResult{CallID: "a", Name: "f", Content: "1"}),
+			llm.ToolResultPart(llm.ToolResult{CallID: "b", Name: "f", Content: "2"}),
+		}},
+		{Role: llm.RoleAssistant, Parts: []llm.Part{call("c", "real-sig"), call("d", "")}},
+		{Role: llm.RoleTool, Parts: []llm.Part{
+			llm.ToolResultPart(llm.ToolResult{CallID: "c", Name: "f", Content: "3"}),
+			llm.ToolResultPart(llm.ToolResult{CallID: "d", Name: "f", Content: "4"}),
+		}},
+	}}
+	if _, err := c.Chat(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	var w struct {
+		Contents []struct {
+			Parts []struct {
+				FunctionCall *struct {
+					Name string `json:"name"`
+				} `json:"functionCall"`
+				ThoughtSignature string `json:"thoughtSignature"`
+			} `json:"parts"`
+		} `json:"contents"`
+	}
+	if err := json.Unmarshal(got.body, &w); err != nil {
+		t.Fatal(err)
+	}
+	var sigs []string
+	for _, c := range w.Contents {
+		for _, p := range c.Parts {
+			if p.FunctionCall != nil {
+				sigs = append(sigs, p.ThoughtSignature)
+			}
+		}
+	}
+	want := []string{"skip_thought_signature_validator", "", "real-sig", ""}
+	if !reflect.DeepEqual(sigs, want) {
+		t.Errorf("call signatures %q, want %q", sigs, want)
+	}
+}
+
 func TestChatEncodesToolLoop(t *testing.T) {
 	c, got, _ := fake(t, 200, okBody)
 	temp := 0.5

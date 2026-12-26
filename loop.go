@@ -264,7 +264,7 @@ func (r *run) modelStep(ctx context.Context) (llm.Response, error) {
 	if resp.Model != "" {
 		info.Model = resp.Model
 	}
-	info.StopReason, info.Usage = resp.StopReason, resp.Usage
+	info.StopReason, info.Usage, info.Origin = resp.StopReason, resp.Usage, resp.Message.Origin
 	span.DurationMS = time.Since(start).Milliseconds()
 	r.emit(Event{Type: EventLLMCall, Span: &span, LLM: info})
 	return resp, nil
