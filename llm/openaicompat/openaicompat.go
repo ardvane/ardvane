@@ -33,11 +33,16 @@ type Preset struct {
 	// assistant messages. DeepSeek requires this in thinking mode when the
 	// request has tools (400 otherwise); other servers reject or ignore it.
 	EchoReasoning bool
+	// JSONSchemaOutput means the server accepts response_format
+	// {"type":"json_schema"} (structured output). Off for servers that only
+	// document json_object (DeepSeek) or don't document it clearly; those
+	// use llm/structured's portable mode.
+	JSONSchemaOutput bool
 }
 
 // OpenAI is api.openai.com.
 func OpenAI() Preset {
-	return Preset{Name: "openai", BaseURL: "https://api.openai.com/v1", MaxCompletionTokens: true}
+	return Preset{Name: "openai", BaseURL: "https://api.openai.com/v1", MaxCompletionTokens: true, JSONSchemaOutput: true}
 }
 
 // DeepSeek is api.deepseek.com.
@@ -109,6 +114,10 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Response, error
 	if err := req.Validate(); err != nil {
 		return llm.Response{}, fmt.Errorf("%s: %w", c.p.Name, err)
 	}
+	if req.Output != nil && !c.p.JSONSchemaOutput {
+		return llm.Response{}, &llm.Error{Provider: c.p.Name, Kind: llm.ErrInvalidRequest,
+			Message: "this server isn't known to accept JSON Schema output; use llm/structured, which falls back to its portable mode"}
+	}
 	resp, err := httpx.Do(ctx, c.hc, c.p.Name, http.MethodPost, c.p.BaseURL+"/chat/completions", c.header(), encodeRequest(req, c.p))
 	if err != nil {
 		return llm.Response{}, err
@@ -160,6 +169,20 @@ type chatRequest struct {
 	MaxTokens           int           `json:"max_tokens,omitempty"`
 	MaxCompletionTokens int           `json:"max_completion_tokens,omitempty"`
 	Temperature         *float64      `json:"temperature,omitempty"`
+	ResponseFormat      *chatFormat   `json:"response_format,omitempty"`
+}
+
+type chatFormat struct {
+	Type       string         `json:"type"`
+	JSONSchema chatJSONSchema `json:"json_schema"`
+}
+
+type chatJSONSchema struct {
+	Name   string          `json:"name"`
+	Schema json.RawMessage `json:"schema"`
+	// Strict stays false: strict mode refuses schemas with optional
+	// fields, and llm/structured validates the reply either way.
+	Strict bool `json:"strict"`
 }
 
 type chatMessage struct {
@@ -220,6 +243,9 @@ func encodeRequest(req llm.Request, p Preset) chatRequest {
 		w.MaxCompletionTokens = req.MaxTokens
 	} else {
 		w.MaxTokens = req.MaxTokens
+	}
+	if o := req.Output; o != nil {
+		w.ResponseFormat = &chatFormat{Type: "json_schema", JSONSchema: chatJSONSchema{Name: o.Name, Schema: o.Schema}}
 	}
 	for _, t := range req.Tools {
 		w.Tools = append(w.Tools, chatTool{Type: "function", Function: chatFunction{
@@ -394,3 +420,7 @@ func reasoningText(m llm.Message) string {
 }
 
 func ptr(s string) *string { return &s }
+
+// NativeOutput reports whether the preset's server accepts JSON Schema
+// structured output (Preset.JSONSchemaOutput).
+func (c *Client) NativeOutput(string) bool { return c.p.JSONSchemaOutput }

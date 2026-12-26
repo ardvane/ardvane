@@ -195,6 +195,11 @@ type functionDeclaration struct {
 type generationConfig struct {
 	MaxOutputTokens int      `json:"maxOutputTokens,omitempty"`
 	Temperature     *float64 `json:"temperature,omitempty"`
+	// ResponseMIMEType and ResponseJSONSchema carry structured output
+	// (Request.Output). responseJsonSchema takes JSON Schema; the older
+	// responseSchema takes an OpenAPI subset.
+	ResponseMIMEType   string          `json:"responseMimeType,omitempty"`
+	ResponseJSONSchema json.RawMessage `json:"responseJsonSchema,omitempty"`
 }
 
 type wireResponse struct {
@@ -219,8 +224,16 @@ func encodeRequest(req llm.Request) (wireRequest, error) {
 	if req.System != "" {
 		w.SystemInstruction = &wireContent{Parts: []wirePart{{Text: ptr(req.System)}}}
 	}
-	if req.MaxTokens > 0 || req.Temperature != nil {
+	if req.MaxTokens > 0 || req.Temperature != nil || req.Output != nil {
 		w.GenerationConfig = &generationConfig{MaxOutputTokens: req.MaxTokens, Temperature: req.Temperature}
+	}
+	if req.Output != nil {
+		schema, err := outputSchema(req.Output.Schema)
+		if err != nil {
+			return w, err
+		}
+		w.GenerationConfig.ResponseMIMEType = "application/json"
+		w.GenerationConfig.ResponseJSONSchema = schema
 	}
 	if len(req.Tools) > 0 {
 		var decls []functionDeclaration
@@ -438,4 +451,21 @@ func deref(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+// NativeOutput reports that generateContent can constrain replies to a JSON
+// Schema (generationConfig.responseJsonSchema).
+func (c *Client) NativeOutput(string) bool { return true }
+
+// outputSchema strips the keywords that only identify a schema ($schema,
+// $id); the API documents responseJsonSchema as JSON Schema, and the reply
+// is validated against the full schema by llm/structured anyway.
+func outputSchema(raw json.RawMessage) (json.RawMessage, error) {
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, fmt.Errorf("gemini: output schema: %w", err)
+	}
+	delete(m, "$schema")
+	delete(m, "$id")
+	return json.Marshal(m)
 }

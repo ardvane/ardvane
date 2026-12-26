@@ -79,6 +79,13 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Response, error
 		return llm.Response{}, fmt.Errorf("anthropic: %w", err)
 	}
 	body := encodeRequest(req, c.maxTokens)
+	if req.Output != nil {
+		schema, err := strictSchema(req.Output.Schema)
+		if err != nil {
+			return llm.Response{}, &llm.Error{Provider: providerName, Kind: llm.ErrInvalidRequest, Message: err.Error()}
+		}
+		body.OutputConfig = &wireOutputConfig{Format: wireFormat{Type: "json_schema", Schema: schema}}
+	}
 	resp, err := httpx.Do(ctx, c.hc, providerName, http.MethodPost, c.baseURL+"/v1/messages", c.header(), body)
 	if err != nil {
 		return llm.Response{}, err
@@ -141,6 +148,8 @@ type wireRequest struct {
 	Messages    []wireMessage `json:"messages"`
 	Tools       []wireTool    `json:"tools,omitempty"`
 	Temperature *float64      `json:"temperature,omitempty"`
+	// OutputConfig carries structured output (Request.Output).
+	OutputConfig *wireOutputConfig `json:"output_config,omitempty"`
 }
 
 type wireMessage struct {
