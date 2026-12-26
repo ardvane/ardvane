@@ -434,7 +434,7 @@ func TestWritesNeedApprovalAtTheTerminal(t *testing.T) {
 	h.tools = writeTool(t, &runs)
 	h.model.tool, h.model.args = "save_note", `{"text":"hi"}`
 	code, out, errOut := h.run(context.Background(), "run", "save a note")
-	if code != exitOK || runs != 0 || !strings.Contains(out, "rejected") {
+	if code != exitOK || runs != 0 || !strings.Contains(out, "approval was declined") {
 		t.Fatalf("exit %d, runs %d\n%s%s", code, runs, out, errOut)
 	}
 

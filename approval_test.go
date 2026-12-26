@@ -247,7 +247,8 @@ func TestRejectedCallIsNotRun(t *testing.T) {
 	if len(results) != 3 || results[0].ToolResult.CallID != "c1" || results[2].ToolResult.CallID != "c3" {
 		t.Fatalf("results out of order: %+v", results)
 	}
-	if r := results[1].ToolResult; r.CallID != "c2" || !r.IsError || !strings.Contains(r.Content, "rejected") || !strings.Contains(r.Content, "need a manager") {
+	if r := results[1].ToolResult; r.CallID != "c2" || !r.IsError || !strings.Contains(r.Content, "approval was declined") || !strings.Contains(r.Content, "decision, not an error") ||
+		!strings.Contains(r.Content, "another way") || !strings.Contains(r.Content, "Reason given: refunds over $50 need a manager") {
 		t.Errorf("rejection = %+v", r)
 	}
 }

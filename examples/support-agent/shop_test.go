@@ -172,12 +172,12 @@ func TestRejectedRefundIsNotPaid(t *testing.T) {
 	if len(s.refunds) != 0 {
 		t.Fatalf("a rejected refund was paid: %+v", s.refunds)
 	}
-	// The model was told the refund was rejected.
+	// The model was told the refund was declined.
 	reqs := client.Requests()
 	var told bool
 	for _, m := range reqs[3].Messages {
 		for _, p := range m.Parts {
-			if p.ToolResult != nil && strings.Contains(p.ToolResult.Content, "rejected") {
+			if p.ToolResult != nil && strings.Contains(p.ToolResult.Content, "declined") {
 				told = true
 			}
 		}
