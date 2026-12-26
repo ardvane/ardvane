@@ -193,11 +193,17 @@ func (r *run) approve(ctx context.Context, calls []llm.ToolCall) (suspend bool, 
 	return suspend, nil
 }
 
-// rejected returns the result for a call that was not approved.
+// rejected returns the result for a call that was not approved. It says
+// plainly that this was a decision, not a failure: evals showed a model
+// reading a bare "rejected" as a technical error and getting the same
+// result another way (store credit instead of a declined refund), which
+// sidesteps the person who said no.
 func rejected(c llm.ToolCall, d Decision) llm.ToolResult {
-	msg := fmt.Sprintf("%s was not run: the call was rejected.", c.Name)
+	msg := fmt.Sprintf("%s was not run: this action needs approval, and the approval was declined. "+
+		"This is a decision, not an error. Don't retry it, and don't get the same result another way "+
+		"(another tool or other arguments). Tell the user it was not done.", c.Name)
 	if d.Reason != "" {
-		msg += " Reason: " + d.Reason
+		msg += " Reason given: " + d.Reason
 	}
 	return llm.ToolResult{CallID: c.ID, Name: c.Name, Content: msg, IsError: true}
 }

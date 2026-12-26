@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -42,6 +43,7 @@ func evalCmd(ctx context.Context, args []string, env Env) int {
 	model := fs.String("model", "", "model to use (default: picked from the provider's list and tested)")
 	trials := fs.Int("trials", eval.DefaultTrials, "runs per scenario (k)")
 	tags := fs.String("tags", "", "only scenarios with one of these comma-separated tags")
+	run := fs.String("run", "", "only scenarios whose name matches this regular expression")
 	jsonOut := fs.String("json", "", "also write the full report, with every trial's calls, to this file")
 	pause := fs.Duration("pause", 0, "wait between trials, for providers with per-minute limits")
 	regrade := fs.String("regrade", "", "don't run anything: check the trials in this saved --json report again against the scenarios' current expectations")
@@ -59,6 +61,18 @@ func evalCmd(ctx context.Context, args []string, env Env) int {
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "ardvane: %v\n", err)
 		return exitFailed
+	}
+	if *run != "" {
+		re, err := regexp.Compile(*run)
+		if err != nil {
+			fmt.Fprintf(env.Stderr, "ardvane: --run: %v\n", err)
+			return exitUsage
+		}
+		suite = slices.DeleteFunc(suite, func(sc eval.Scenario) bool { return !re.MatchString(sc.Name) })
+		if len(suite) == 0 {
+			fmt.Fprintf(env.Stderr, "ardvane: no scenario name matches %q\n", *run)
+			return exitUsage
+		}
 	}
 	if *tags != "" {
 		suite = filterTags(suite, strings.Split(*tags, ","))

@@ -56,6 +56,10 @@ func TestEvalReportsAndExitsByOutcome(t *testing.T) {
 	if code != exitFailed || !strings.Contains(errOut, "FAIL wants-a-refund #1") || !strings.Contains(out, "never called refund_order") {
 		t.Errorf("exit %d\n%s\n%s", code, out, errOut)
 	}
+	// Picking scenarios by name.
+	if code, out, errOut = h.run(context.Background(), "eval", "--trials", "1", "--run", "^order-", "evals"); code != exitOK || strings.Contains(out, "wants-a-refund") || !strings.Contains(errOut, "1 scenarios") {
+		t.Errorf("--run: exit %d\n%s", code, out)
+	}
 	// Filtering by tag.
 	if code, out, _ = h.run(context.Background(), "eval", "--trials", "1", "--tags", "lookup, other", "evals"); code != exitOK || strings.Contains(out, "wants-a-refund") {
 		t.Errorf("tag filter: exit %d\n%s", code, out)
@@ -90,6 +94,8 @@ func TestEvalCommandLineErrors(t *testing.T) {
 		{[]string{"--pause", "-1s"}, exitUsage, "--pause"},
 		{[]string{"--nope"}, exitUsage, "flag provided but not defined"},
 		{[]string{"--tags", "nosuchtag"}, exitUsage, "no scenario has the tags"},
+		{[]string{"--run", "("}, exitUsage, "--run:"},
+		{[]string{"--run", "^nothing-like-this$"}, exitUsage, "no scenario name matches"},
 		{[]string{"missing.json"}, exitFailed, "no such file"},
 		{[]string{"dup"}, exitFailed, "names must be unique"},
 		{[]string{"empty"}, exitFailed, "no .json scenarios"},
