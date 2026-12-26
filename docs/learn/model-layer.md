@@ -42,6 +42,21 @@ What follows from this:
 
 Ardvane's version: `llm.ModelInfo.Capabilities` (yes, no or unknown per capability), `llm.Describe` (the adapter's report with the host's `ModelTable` on top), and `auto` skipping models that report no tool support.
 
+## Stalls, and why they need streaming
+
+A provider sometimes stops answering: an overloaded backend, a dropped connection a proxy keeps open, a model that never produces a token. The harness must notice quickly, because a stalled call holds up the user and, in a server, a slot.
+
+With a non-streamed reply that is impossible to do well. Nothing arrives until the reply is complete, so a stalled model and a reasoning model thinking for five minutes look the same. A short per-call timeout kills healthy long replies; a long one makes stalls very expensive. Ardvane's defaults made this concrete: a 10-minute call timeout times 3 attempts is 30 minutes before a stalled call fails, the same shape as the "120 seconds × 3" bug that motivated this work.
+
+A streamed reply tells the cases apart:
+- **Headers come first.** Streaming servers send the response headers as soon as they accept the request, so headers that don't arrive within seconds mean the request isn't being served.
+- **Bytes keep coming.** Once the reply has started, a healthy stream sends text, tool-call pieces or keep-alives (Anthropic sends `ping` events). A long silence mid-reply is a stall.
+- **Thinking is the honest gap.** Before the first event a model may think for minutes and send nothing (Gemini, and OpenAI reasoning models through Chat Completions). Only the call's overall deadline can bound that phase. Claiming to detect a stall there would kill healthy calls.
+
+Formats differ, but all are server-sent events (`data:` lines, blank-line separated): OpenAI-compatible servers send `choices[].delta` chunks (text, `reasoning_content`, tool calls in pieces keyed by `index`, usage in a final chunk when `stream_options.include_usage` is set, and `data: [DONE]`); Gemini's `streamGenerateContent?alt=sse` sends chunks shaped like a full reply, with running usage totals and thought signatures on particular parts; Anthropic sends typed events (`message_start`, `content_block_delta`, `message_delta`, `ping`).
+
+Ardvane's version: adapters can read the stream and assemble the same complete reply (ADR-0012).
+
 ## Sources
 
 - Anthropic: [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs), [schema rules](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules), [List Models](https://platform.claude.com/docs/en/api/models/list)
