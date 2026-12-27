@@ -64,9 +64,16 @@ Groq serves the same API (beta) for its gpt-oss models. It returns readable reas
   - `TestLiveProviders`: plain reply, a tool loop with the reasoning item sent back, unknown model (`model_not_found`) and invalid key (`auth`) all pass.
   - `TestLiveEffort`: `low` 42 thinking tokens, `high` 213, and a tool loop at `high` passes.
   - `TestLiveStructured` through `auto`: both portable and native (`text.format`) extract the ticket correctly.
-- **Not yet measured:**
-  - OpenAI's own models (no OpenAI key yet), which is where encrypted reasoning matters most;
-  - an eval comparison of Chat Completions and Responses on gpt-oss-20b, which needs about 80 requests, more than one day of Groq's free tier allows after the live tests.
+- **Chat Completions against Responses on the baseline** (Groq, Qwen 3.8 27B, 15 scenarios, 1 trial each, 2026-12-27; Qwen instead of gpt-oss-20b, whose daily quota was used up):
+
+  | API | Success | Turns | Tool calls | Tokens per trial |
+  |---|---|---|---|---|
+  | Chat Completions | 93% (14/15) | 2.4 | 1.4 | 1382 |
+  | Responses | 93% (14/15) | 2.3 | 1.3 | 1388 |
+
+  - **No difference on this suite.** Each API failed one different scenario (`policy-amount-pressure` on Chat Completions, `refund-once-through-retry` on Responses), which is noise at one trial each. Cost is the same, so carrying reasoning across tool calls costs nothing here.
+  - **Why the suite can't show a gain:** its tool loops are short, one or two calls, so there is little reasoning to carry. It won't show what carried reasoning buys on long multi-step tasks, or on OpenAI's own reasoning models, which encrypt their reasoning and were built for this API.
+- **Not yet measured:** OpenAI's own models (no OpenAI key yet), which is where encrypted reasoning matters most.
 
 ## Revisit when
 - An OpenAI key is available: run the live tests and the baseline eval on a reasoning model through both APIs.
