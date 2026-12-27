@@ -19,7 +19,7 @@
       "type": "object",
       "required": ["type"],
       "properties": {
-        "type": { "enum": ["text", "tool_call", "tool_result", "thinking"] }
+        "type": { "enum": ["text", "tool_call", "tool_result", "thinking", "media"] }
       },
       "oneOf": [
         {
@@ -27,7 +27,7 @@
             "type": { "const": "text" },
             "text": { "type": "string" }
           },
-          "not": { "anyOf": [ { "required": ["tool_call"] }, { "required": ["tool_result"] }, { "required": ["thinking"] } ] }
+          "not": { "anyOf": [ { "required": ["tool_call"] }, { "required": ["tool_result"] }, { "required": ["thinking"] }, { "required": ["media"] } ] }
         },
         {
           "required": ["tool_call"],
@@ -35,7 +35,7 @@
             "type": { "const": "tool_call" },
             "tool_call": { "$ref": "#/$defs/tool_call" }
           },
-          "not": { "anyOf": [ { "required": ["text"] }, { "required": ["tool_result"] }, { "required": ["thinking"] } ] }
+          "not": { "anyOf": [ { "required": ["text"] }, { "required": ["tool_result"] }, { "required": ["thinking"] }, { "required": ["media"] } ] }
         },
         {
           "required": ["tool_result"],
@@ -43,7 +43,7 @@
             "type": { "const": "tool_result" },
             "tool_result": { "$ref": "#/$defs/tool_result" }
           },
-          "not": { "anyOf": [ { "required": ["text"] }, { "required": ["tool_call"] }, { "required": ["thinking"] } ] }
+          "not": { "anyOf": [ { "required": ["text"] }, { "required": ["tool_call"] }, { "required": ["thinking"] }, { "required": ["media"] } ] }
         },
         {
           "required": ["thinking"],
@@ -51,9 +51,29 @@
             "type": { "const": "thinking" },
             "thinking": { "$ref": "#/$defs/thinking" }
           },
-          "not": { "anyOf": [ { "required": ["text"] }, { "required": ["tool_call"] }, { "required": ["tool_result"] } ] }
+          "not": { "anyOf": [ { "required": ["text"] }, { "required": ["tool_call"] }, { "required": ["tool_result"] }, { "required": ["media"] } ] }
+        },
+        {
+          "required": ["media"],
+          "properties": {
+            "type": { "const": "media" },
+            "media": { "$ref": "#/$defs/media" }
+          },
+          "not": { "anyOf": [ { "required": ["text"] }, { "required": ["tool_call"] }, { "required": ["tool_result"] }, { "required": ["thinking"] } ] }
         }
       ]
+    },
+    "media": {
+      "type": "object",
+      "description": "An image or a PDF in a user message (Go: llm.Media): its bytes or a URL, not both.",
+      "required": ["mime_type"],
+      "properties": {
+        "mime_type": { "enum": ["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"] },
+        "data": { "type": "string", "contentEncoding": "base64", "minLength": 1 },
+        "url": { "type": "string", "pattern": "^https?://[^/]" },
+        "name": { "type": "string" }
+      },
+      "oneOf": [ { "required": ["data"] }, { "required": ["url"] } ]
     },
     "tool_call": {
       "type": "object",

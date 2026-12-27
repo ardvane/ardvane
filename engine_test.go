@@ -15,6 +15,7 @@ import (
 	"github.com/ardvane/ardvane"
 	"github.com/ardvane/ardvane/llm"
 	"github.com/ardvane/ardvane/llm/llmtest"
+	"github.com/ardvane/ardvane/store/filestore"
 	"github.com/ardvane/ardvane/store/memstore"
 	"github.com/ardvane/ardvane/tools"
 )
@@ -1128,5 +1129,35 @@ func TestUnknownEffortIsRefusedUpFront(t *testing.T) {
 	}
 	if len(client.Requests()) != 0 {
 		t.Error("the model was called")
+	}
+}
+
+// An image in the opening message reaches the model, and a run saved to
+// disk (base64 in the checkpoint) resumes with the same bytes.
+func TestMediaInARunSurvivesACheckpoint(t *testing.T) {
+	img := []byte{0x89, 'P', 'N', 'G', 0, 1, 2, 255}
+	store, err := filestore.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := llmtest.NewScripted(text("A red square."), text("Still red."))
+	e := newEngine(t, client, store)
+	spec := ardvane.RunSpec{Model: "m", Messages: []llm.Message{
+		{Role: llm.RoleUser, Parts: []llm.Part{llm.TextPart("What is this?"), llm.ImagePart("image/png", img)}},
+	}}
+	st, err := e.Run(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := client.Requests()[0].Messages[0].Parts[1].Media
+	if got == nil || !bytes.Equal(got.Data, img) || got.MIMEType != "image/png" {
+		t.Fatalf("model got %+v", got)
+	}
+	cp, err := store.Load(context.Background(), st.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := cp.State.Messages[0].Parts[1].Media; m == nil || !bytes.Equal(m.Data, img) {
+		t.Errorf("checkpoint has %+v", m)
 	}
 }

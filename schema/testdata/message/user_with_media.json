@@ -1,0 +1,1 @@
+{"role":"user","parts":[{"type":"text","text":"What colour is this square?"},{"type":"media","media":{"mime_type":"image/png","data":"iVBORw0KGgo="}},{"type":"media","media":{"mime_type":"application/pdf","url":"https://example.com/terms.pdf","name":"terms.pdf"}}]}
