@@ -103,6 +103,16 @@ A cascade's whole value depends on its check. Asking the model how sure it is do
 
 Ardvane's version: `route.NewCascade` with `route.Basic` plus host checks, configurable through `ARDVANE_CASCADE` (ADR-0017).
 
+## Images and PDFs
+
+Every major provider reads images, and most read PDFs, but each wants them in its own shape. Anthropic uses `image` and `document` blocks with a base64 or URL source. Gemini uses `inlineData`, and takes only files uploaded to Google by reference. OpenAI's Responses API uses `input_image` and `input_file`, and Chat Completions uses `image_url` and, on OpenAI, `file`. All of them accept base64 inline. URLs are where they differ most.
+
+Two costs to know about. Images are billed as input tokens: a 64×64 square cost about 1,100 tokens on Gemini flash-lite and 1,300 on Qwen. And a file sent inline is sent again on every call of a conversation, which is why the providers also offer Files APIs that upload once and refer to the file by ID.
+
+Not every model sees. On one provider, Groq, the gpt-oss models are text only while Qwen 3.8 reads images, and neither of Groq's APIs takes PDFs.
+
+Ardvane's version: one `llm.Media` part (bytes or URL), sent in each provider's shape and refused before sending where the provider can't take it (ADR-0018).
+
 ## Sources
 
 - Anthropic: [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs), [schema rules](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules), [List Models](https://platform.claude.com/docs/en/api/models/list)
@@ -110,6 +120,7 @@ Ardvane's version: `route.NewCascade` with `route.Basic` plus host checks, confi
 - Google: [Gemini API generateContent reference](https://aistudio.google.com/api-reference/generate-content), [structured output](https://aistudio.google.com/docs/structured-output)
 - DeepSeek: [JSON mode](https://api-docs.deepseek.com/guides/json_mode)
 - OpenAI Responses: [reasoning guide](https://developers.openai.com/api/docs/guides/reasoning), [function calling](https://developers.openai.com/api/docs/guides/function-calling), [Responses reference](https://developers.openai.com/api/reference/resources/responses/methods/create), input item types in the [openai-python SDK](https://github.com/openai/openai-python/tree/main/src/openai/types/responses); Groq [Responses API](https://console.groq.com/docs/responses-api), its behaviour checked live on 2026-12-26
+- Images and PDFs: Anthropic [vision](https://platform.claude.com/docs/en/build-with-claude/vision) and [PDF support](https://platform.claude.com/docs/en/build-with-claude/pdf-support); Groq's image and PDF behaviour checked live on 2026-12-27
 - Routing and cascades: [FrugalGPT (arXiv 2305.05176)](https://arxiv.org/abs/2305.05176), [unified routing and cascading (arXiv 2410.10347)](https://arxiv.org/abs/2410.10347); Anthropic [thinking with tool use](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/tool-use); Gemini's stand-in signature behaviour checked live on 2026-12-26
 - Reasoning: Anthropic [adaptive thinking](https://platform.claude.com/docs/en/build-with-claude/thinking/adaptive) and [effort](https://platform.claude.com/docs/en/build-with-claude/effort); Google [thinking](https://aistudio.google.com/docs/thinking) and [thought signatures](https://aistudio.google.com/docs/thought-signatures); Groq [reasoning](https://console.groq.com/docs/reasoning); Groq's `reasoning` field checked live on 2026-12-26
 - Ollama: [structured outputs](https://docs.ollama.com/capabilities/structured-outputs); `/api/show` behaviour checked against a local Ollama on 2026-12-26

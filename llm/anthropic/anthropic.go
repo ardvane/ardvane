@@ -4,6 +4,7 @@ package anthropic
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -267,6 +268,17 @@ type wireBlock struct {
 	Thinking  *string `json:"thinking,omitempty"`
 	Signature string  `json:"signature,omitempty"`
 	Data      string  `json:"data,omitempty"`
+	// Source is an image's or a document's content.
+	Source *wireSource `json:"source,omitempty"`
+}
+
+// wireSource is the content of an image or document block: inline base64
+// or a URL Anthropic fetches.
+type wireSource struct {
+	Type      string `json:"type"` // base64 or url
+	MediaType string `json:"media_type,omitempty"`
+	Data      string `json:"data,omitempty"`
+	URL       string `json:"url,omitempty"`
 }
 
 type wireTool struct {
@@ -356,6 +368,18 @@ func encodeParts(parts []llm.Part) []wireBlock {
 		case llm.PartToolResult:
 			r := p.ToolResult
 			blocks = append(blocks, wireBlock{Type: "tool_result", ToolUseID: r.CallID, Content: r.Content, IsError: r.IsError})
+		case llm.PartMedia:
+			m := p.Media
+			b := wireBlock{Type: "image"}
+			if m.IsPDF() {
+				b.Type = "document"
+			}
+			if m.URL != "" {
+				b.Source = &wireSource{Type: "url", URL: m.URL}
+			} else {
+				b.Source = &wireSource{Type: "base64", MediaType: m.MIMEType, Data: base64.StdEncoding.EncodeToString(m.Data)}
+			}
+			blocks = append(blocks, b)
 		case llm.PartThinking:
 			t := p.Thinking
 			if t.Redacted {

@@ -42,6 +42,9 @@ type Preset struct {
 	// document json_object (DeepSeek) or don't document it clearly; those
 	// use llm/structured's portable mode.
 	JSONSchemaOutput bool
+	// PDFInput means the server reads PDFs sent as "file" content parts
+	// (OpenAI). Images are sent to every server, as image_url parts.
+	PDFInput bool
 	// OllamaShow means the server is Ollama, whose native /api/show (next
 	// to the /v1 base URL) reports each model's capabilities and context
 	// length without loading it.
@@ -50,7 +53,7 @@ type Preset struct {
 
 // OpenAI is api.openai.com.
 func OpenAI() Preset {
-	return Preset{Name: "openai", BaseURL: "https://api.openai.com/v1", MaxCompletionTokens: true, JSONSchemaOutput: true}
+	return Preset{Name: "openai", BaseURL: "https://api.openai.com/v1", MaxCompletionTokens: true, JSONSchemaOutput: true, PDFInput: true}
 }
 
 // DeepSeek is api.deepseek.com.
@@ -143,6 +146,9 @@ func (c *Client) header() http.Header {
 func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Response, error) {
 	if err := req.Validate(); err != nil {
 		return llm.Response{}, fmt.Errorf("%s: %w", c.p.Name, err)
+	}
+	if err := c.checkMedia(req); err != nil {
+		return llm.Response{}, err
 	}
 	if req.Output != nil && !c.p.JSONSchemaOutput {
 		return llm.Response{}, &llm.Error{Provider: c.p.Name, Kind: llm.ErrInvalidRequest,
@@ -238,6 +244,34 @@ type chatMessage struct {
 	ReasoningContent string         `json:"reasoning_content,omitempty"`
 	// Reasoning is where Groq returns reasoning; it is only read.
 	Reasoning string `json:"reasoning,omitempty"`
+	// Parts, when set, is sent as the content instead of Content: a user
+	// message with images or files.
+	Parts []chatContentPart `json:"-"`
+}
+
+// MarshalJSON sends Parts as the content array when there are any.
+func (m chatMessage) MarshalJSON() ([]byte, error) {
+	type plain chatMessage
+	if m.Parts == nil {
+		return json.Marshal(plain(m))
+	}
+	return json.Marshal(struct {
+		plain
+		Content []chatContentPart `json:"content"`
+	}{plain(m), m.Parts})
+}
+
+// chatContentPart is one part of a user message's content array.
+type chatContentPart struct {
+	Type     string `json:"type"` // text, image_url or file
+	Text     string `json:"text,omitempty"`
+	ImageURL *struct {
+		URL string `json:"url"`
+	} `json:"image_url,omitempty"`
+	File *struct {
+		Filename string `json:"filename,omitempty"`
+		FileData string `json:"file_data"`
+	} `json:"file,omitempty"`
 }
 
 type chatToolCall struct {
@@ -308,7 +342,7 @@ func encodeRequest(req llm.Request, p Preset) chatRequest {
 	for _, m := range req.Messages {
 		switch m.Role {
 		case llm.RoleUser:
-			w.Messages = append(w.Messages, chatMessage{Role: "user", Content: ptr(m.Text())})
+			w.Messages = append(w.Messages, userMessage(m))
 		case llm.RoleAssistant:
 			cm := chatMessage{Role: "assistant"}
 			if text := m.Text(); text != "" {
@@ -465,4 +499,58 @@ func (c *Client) DescribeModel(ctx context.Context, model string) (llm.ModelInfo
 		info.Capabilities = llm.Capabilities{Tools: has("tools"), Thinking: has("thinking"), ImageInput: has("vision")}
 	}
 	return info, nil
+}
+
+// userMessage is a user message as plain text, or as a content array when
+// it has images or files.
+func userMessage(m llm.Message) chatMessage {
+	if !slices.ContainsFunc(m.Parts, func(p llm.Part) bool { return p.Type == llm.PartMedia }) {
+		return chatMessage{Role: "user", Content: ptr(m.Text())}
+	}
+	cm := chatMessage{Role: "user"}
+	for _, p := range m.Parts {
+		switch {
+		case p.Type == llm.PartText:
+			cm.Parts = append(cm.Parts, chatContentPart{Type: "text", Text: p.Text})
+		case p.Type == llm.PartMedia && p.Media.IsPDF():
+			part := chatContentPart{Type: "file"}
+			part.File = &struct {
+				Filename string `json:"filename,omitempty"`
+				FileData string `json:"file_data"`
+			}{p.Media.Name, p.Media.DataURL()}
+			cm.Parts = append(cm.Parts, part)
+		case p.Type == llm.PartMedia:
+			u := p.Media.URL
+			if u == "" {
+				u = p.Media.DataURL()
+			}
+			part := chatContentPart{Type: "image_url"}
+			part.ImageURL = &struct {
+				URL string `json:"url"`
+			}{u}
+			cm.Parts = append(cm.Parts, part)
+		}
+	}
+	return cm
+}
+
+// checkMedia refuses PDFs the server can't take: on servers not known to
+// read them, and by URL anywhere (the file part takes only inline data).
+func (c *Client) checkMedia(req llm.Request) error {
+	for _, m := range req.Messages {
+		for _, p := range m.Parts {
+			if p.Type != llm.PartMedia || !p.Media.IsPDF() {
+				continue
+			}
+			switch {
+			case !c.p.PDFInput:
+				return &llm.Error{Provider: c.p.Name, Kind: llm.ErrInvalidRequest,
+					Message: c.p.Name + " isn't known to read PDFs over Chat Completions; extract the text, or use a provider that reads them"}
+			case p.Media.URL != "":
+				return &llm.Error{Provider: c.p.Name, Kind: llm.ErrInvalidRequest,
+					Message: "Chat Completions takes PDFs as bytes, not URLs: download " + p.Media.URL + " and pass it as Media.Data"}
+			}
+		}
+	}
+	return nil
 }

@@ -245,3 +245,57 @@ func TestWithoutProviderState(t *testing.T) {
 		t.Errorf("thinking-only message kept parts: %+v", only.Parts)
 	}
 }
+
+func TestMediaParts(t *testing.T) {
+	png := []byte{0x89, 'P', 'N', 'G'}
+	valid := []Part{
+		ImagePart("image/png", png),
+		PDFPart("report.pdf", []byte("%PDF-1.4")),
+		MediaPart(Media{MIMEType: "image/webp", URL: "https://example.com/a.webp"}),
+	}
+	for i, p := range valid {
+		if err := p.Validate(); err != nil {
+			t.Errorf("valid part %d: %v", i, err)
+		}
+	}
+	bad := map[string]Part{
+		"unknown type":    ImagePart("image/tiff", png),
+		"no source":       MediaPart(Media{MIMEType: "image/png"}),
+		"both sources":    MediaPart(Media{MIMEType: "image/png", Data: png, URL: "https://example.com/a.png"}),
+		"file url":        MediaPart(Media{MIMEType: "image/png", URL: "file:///etc/passwd"}),
+		"ftp url":         MediaPart(Media{MIMEType: "image/png", URL: "ftp://example.com/a.png"}),
+		"no host":         MediaPart(Media{MIMEType: "image/png", URL: "https:///a.png"}),
+		"nil media":       {Type: PartMedia},
+		"media and text":  {Type: PartMedia, Text: "x", Media: &Media{MIMEType: "image/png", Data: png}},
+		"text with media": {Type: PartText, Text: "x", Media: &Media{MIMEType: "image/png", Data: png}},
+	}
+	for name, p := range bad {
+		if err := p.Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	user := Message{Role: RoleUser, Parts: []Part{TextPart("What is this?"), ImagePart("image/png", png)}}
+	if err := user.Validate(); err != nil {
+		t.Errorf("user message with media: %v", err)
+	}
+	if user.Text() != "What is this?" {
+		t.Errorf("Text() = %q", user.Text())
+	}
+	for _, role := range []Role{RoleAssistant, RoleTool} {
+		if err := (Message{Role: role, Parts: []Part{ImagePart("image/png", png)}}).Validate(); err == nil {
+			t.Errorf("media accepted in a %s message", role)
+		}
+	}
+	if got := (Media{MIMEType: "image/png", Data: []byte("hi")}).DataURL(); got != "data:image/png;base64,aGk=" {
+		t.Errorf("DataURL = %q", got)
+	}
+	if !(Media{MIMEType: "application/pdf"}).IsPDF() || (Media{MIMEType: "image/png"}).IsPDF() {
+		t.Error("IsPDF wrong")
+	}
+	// Bytes travel as base64 in JSON and come back unchanged.
+	b, _ := json.Marshal(user)
+	var back Message
+	if err := json.Unmarshal(b, &back); err != nil || string(back.Parts[1].Media.Data) != string(png) {
+		t.Errorf("round trip: %v %s", err, b)
+	}
+}

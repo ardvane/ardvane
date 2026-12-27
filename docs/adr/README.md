@@ -21,6 +21,7 @@ One file per decision: `NNNN-short-title.md`, numbered in order, never renumbere
 | [0015](0015-openai-responses-adapter.md) | A Responses API adapter for OpenAI, stateless, sending reasoning items back unchanged | Accepted |
 | [0016](0016-fallback-chain.md) | A fallback chain behind one client, with each reply tagged with who wrote it | Accepted |
 | [0017](0017-cascade.md) | A cascade that escalates on checks it can verify, never on the model's confidence | Accepted |
+| [0018](0018-image-and-pdf-inputs.md) | Images and PDFs as one media part, refused up front where the provider can't take them | Accepted |
 
 ## Template
 

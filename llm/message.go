@@ -1,8 +1,11 @@
 package llm
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -28,6 +31,8 @@ const (
 	PartToolCall   PartType = "tool_call"
 	PartToolResult PartType = "tool_result"
 	PartThinking   PartType = "thinking"
+	// PartMedia is an image or a PDF, in user messages.
+	PartMedia PartType = "media"
 )
 
 // Message is one turn in a conversation, made of ordered parts.
@@ -49,6 +54,40 @@ type Part struct {
 	ToolCall   *ToolCall   `json:"tool_call,omitempty"`
 	ToolResult *ToolResult `json:"tool_result,omitempty"`
 	Thinking   *Thinking   `json:"thinking,omitempty"`
+	Media      *Media      `json:"media,omitempty"`
+}
+
+// Media is an image or a PDF given to the model, as its bytes or a URL.
+//
+// Providers differ in what they take: every adapter takes bytes; URLs are
+// fetched by Anthropic and OpenAI, while Gemini refuses them (download the
+// file and pass Data); PDFs over Chat Completions only reach servers known
+// to read them. An adapter refuses what its provider can't take, before
+// sending, with an ErrInvalidRequest that says so.
+type Media struct {
+	// MIMEType is one of MediaTypes.
+	MIMEType string `json:"mime_type"`
+	// Data is the file's bytes (base64 in JSON). Set Data or URL, not both.
+	Data []byte `json:"data,omitempty"`
+	// URL is an http or https address the provider fetches itself.
+	URL string `json:"url,omitempty"`
+	// Name is the file name, sent where a provider wants one (OpenAI PDFs).
+	Name string `json:"name,omitempty"`
+}
+
+// MediaTypes returns the MIME types a Media part may have: the images every
+// provider with vision reads, and PDF.
+func MediaTypes() []string {
+	return []string{"image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"}
+}
+
+// IsPDF reports whether the media is a PDF document (else an image).
+func (m Media) IsPDF() bool { return m.MIMEType == "application/pdf" }
+
+// DataURL returns the bytes as a data: URL, the form OpenAI-style APIs take
+// inline files in.
+func (m Media) DataURL() string {
+	return "data:" + m.MIMEType + ";base64," + base64.StdEncoding.EncodeToString(m.Data)
 }
 
 // ToolCall is the model asking to run a tool.
@@ -104,6 +143,20 @@ func ToolResultPart(r ToolResult) Part { return Part{Type: PartToolResult, ToolR
 
 // ThinkingPart returns a thinking part.
 func ThinkingPart(t Thinking) Part { return Part{Type: PartThinking, Thinking: &t} }
+
+// MediaPart returns a media part.
+func MediaPart(m Media) Part { return Part{Type: PartMedia, Media: &m} }
+
+// ImagePart returns an image part from its bytes; mimeType is one of the
+// image types in MediaTypes.
+func ImagePart(mimeType string, data []byte) Part {
+	return MediaPart(Media{MIMEType: mimeType, Data: data})
+}
+
+// PDFPart returns a PDF part from its bytes; name is its file name.
+func PDFPart(name string, data []byte) Part {
+	return MediaPart(Media{MIMEType: "application/pdf", Data: data, Name: name})
+}
 
 // UserText returns a user message with a single text part.
 func UserText(text string) Message {
@@ -167,10 +220,13 @@ func (p Part) Validate() error {
 	if p.Thinking != nil {
 		set++
 	}
+	if p.Media != nil {
+		set++
+	}
 	switch p.Type {
 	case PartText:
 		if set != 0 {
-			return fmt.Errorf("text part must not carry tool_call, tool_result or thinking")
+			return fmt.Errorf("text part must not carry tool_call, tool_result, thinking or media")
 		}
 	case PartToolCall:
 		if p.ToolCall == nil || set != 1 || p.Text != "" {
@@ -193,6 +249,11 @@ func (p Part) Validate() error {
 		if p.Thinking == nil || set != 1 || p.Text != "" {
 			return fmt.Errorf("thinking part must set only thinking")
 		}
+	case PartMedia:
+		if p.Media == nil || set != 1 || p.Text != "" {
+			return fmt.Errorf("media part must set only media")
+		}
+		return p.Media.validate()
 	default:
 		return fmt.Errorf("unknown part type %q", p.Type)
 	}
@@ -213,7 +274,7 @@ func (m Message) Validate() error {
 		ok := false
 		switch m.Role {
 		case RoleUser:
-			ok = p.Type == PartText
+			ok = p.Type == PartText || p.Type == PartMedia
 		case RoleAssistant:
 			ok = p.Type == PartText || p.Type == PartToolCall || p.Type == PartThinking
 		case RoleTool:
@@ -231,4 +292,22 @@ func (m Message) Validate() error {
 func isJSONObject(raw json.RawMessage) bool {
 	var obj map[string]json.RawMessage
 	return json.Unmarshal(raw, &obj) == nil && obj != nil
+}
+
+func (m Media) validate() error {
+	if !slices.Contains(MediaTypes(), m.MIMEType) {
+		return fmt.Errorf("media type %q must be one of %v", m.MIMEType, MediaTypes())
+	}
+	switch {
+	case len(m.Data) > 0 && m.URL != "":
+		return fmt.Errorf("media must set data or url, not both")
+	case len(m.Data) == 0 && m.URL == "":
+		return fmt.Errorf("media needs data or a url")
+	case m.URL != "":
+		u, err := url.Parse(m.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("media url %q must be an http or https address", m.URL)
+		}
+	}
+	return nil
 }
