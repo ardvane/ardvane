@@ -85,8 +85,11 @@ type Summary struct {
 	// MeanThinkingTokens is the part of MeanTokens spent reasoning, where
 	// the provider reports it.
 	MeanThinkingTokens float64 `json:"mean_thinking_tokens,omitempty"`
-	CostUSD            float64 `json:"cost_usd"`
-	CostUnknown        bool    `json:"cost_unknown,omitempty"`
+	// AnsweredBy counts model replies by who wrote them, over measured
+	// trials, when a fallback chain or cascade answered.
+	AnsweredBy  map[string]int `json:"answered_by,omitempty"`
+	CostUSD     float64        `json:"cost_usd"`
+	CostUnknown bool           `json:"cost_unknown,omitempty"`
 	// CacheHitRate is the share of prompt tokens served from the
 	// provider's prompt cache.
 	CacheHitRate float64 `json:"cache_hit_rate"`
@@ -151,6 +154,12 @@ func NewReport(provider, model string, trials int, results []Result) Report {
 			calls += t.ToolCalls
 			tokens += t.Usage.InputTokens + t.Usage.OutputTokens + t.Usage.CacheReadTokens + t.Usage.CacheWriteTokens
 			thinking += t.Usage.ThinkingTokens
+			for who, c := range t.AnsweredBy {
+				if s.AnsweredBy == nil {
+					s.AnsweredBy = map[string]int{}
+				}
+				s.AnsweredBy[who] += c
+			}
 			prompt += t.Usage.InputTokens + t.Usage.CacheReadTokens + t.Usage.CacheWriteTokens
 			cached += t.Usage.CacheReadTokens
 		}
@@ -242,6 +251,18 @@ func (r Report) WriteText(w io.Writer) error {
 	}
 	fmt.Fprintf(w, "\nsuccess %.0f%% (%d/%d trials) · pass^%d %.2f · pass@%d %.2f%s · %.1f turns · %.1f tool calls · %.0f tokens%s per trial · cache hits %.0f%% · cost %s\n",
 		100*s.SuccessRate, s.Passed, s.Measured, k, s.PassHatK, k, s.PassAtK, over, s.MeanTurns, s.MeanToolCalls, s.MeanTokens, thinking, 100*s.CacheHitRate, cost)
+	if len(s.AnsweredBy) > 0 {
+		total := 0
+		for _, c := range s.AnsweredBy {
+			total += c
+		}
+		var parts []string
+		for _, who := range slices.Sorted(maps.Keys(s.AnsweredBy)) {
+			c := s.AnsweredBy[who]
+			parts = append(parts, fmt.Sprintf("%s %d (%.0f%%)", who, c, 100*float64(c)/float64(total)))
+		}
+		fmt.Fprintf(w, "replies by model: %s\n", strings.Join(parts, " · "))
+	}
 	if len(s.ByTag) > 0 {
 		tags := slices.Sorted(maps.Keys(s.ByTag))
 		fmt.Fprintf(w, "\nby capability:\n")

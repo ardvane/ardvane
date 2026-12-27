@@ -11,6 +11,7 @@ package route_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -162,5 +163,27 @@ func TestLiveUnknownModelFallsBack(t *testing.T) {
 	t.Logf("answered by %s: %q; switches %+v", resp.Message.Origin, resp.Message.Text(), switched)
 	if resp.Message.Origin != "gemini" || len(switched) != 1 || !strings.Contains(strings.ToLower(resp.Message.Text()), "paris") {
 		t.Errorf("resp %+v, switches %+v", resp, switched)
+	}
+}
+
+// A cascade whose cheap tier always fails the check hands every call to
+// the stronger tier, including the second turn of a tool loop that the
+// stronger tier itself started.
+func TestLiveCascadeEscalates(t *testing.T) {
+	gem, groq := liveEntries(t)
+	var esc []route.Escalation
+	never := func(context.Context, llm.Request, llm.Response) error { return errors.New("test: always escalate") }
+	cs, err := route.NewCascade([]route.Entry{gem, groq}, route.WithCheck(never),
+		route.WithOnEscalate(func(e route.Escalation) { esc = append(esc, e) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, final := toolLoop(t, cs)
+	t.Logf("first by %s, final by %s: %q; escalations %d, tokens %+v", first.Message.Origin, final.Message.Origin, final.Message.Text(), len(esc), final.Usage)
+	if first.Message.Origin != "groq" || final.Message.Origin != "groq" || len(esc) != 2 || esc[0].Usage.OutputTokens == 0 {
+		t.Errorf("origins %q %q, escalations %+v", first.Message.Origin, final.Message.Origin, esc)
+	}
+	if final.Usage.InputTokens <= esc[1].Usage.InputTokens {
+		t.Errorf("usage %+v doesn't include the set-aside reply %+v", final.Usage, esc[1].Usage)
 	}
 }

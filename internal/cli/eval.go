@@ -104,7 +104,7 @@ func evalCmd(ctx context.Context, args []string, env Env) int {
 		fmt.Fprintf(env.Stderr, "ardvane: %v\n", err)
 		return exitFailed
 	}
-	fmt.Fprintf(env.Stderr, "ardvane eval: %d scenarios x %d trials with %s / %s\n", len(suite), *trials, choice.Provider, choice.Model)
+	fmt.Fprintf(env.Stderr, "ardvane eval: %d scenarios x %d trials with %s / %s\n", len(suite), *trials, choice.Provider, choice.Label())
 
 	r := eval.Runner{
 		Client: choice.Client, Model: choice.Model, Effort: llm.Effort(*effort), Trials: *trials, Pause: *pause,
@@ -128,7 +128,7 @@ func evalCmd(ctx context.Context, args []string, env Env) int {
 		}
 		return exitFailed
 	}
-	rep := eval.NewReport(choice.Provider, choice.Model, *trials, results)
+	rep := eval.NewReport(choice.Provider, choice.Label(), *trials, results)
 	rep.Effort = r.Effort
 	if err := rep.WriteText(env.Stdout); err != nil {
 		fmt.Fprintf(env.Stderr, "ardvane: %v\n", err)

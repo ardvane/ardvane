@@ -66,14 +66,17 @@ type Trial struct {
 	ErrorKind string `json:"error_kind,omitempty"`
 	// Unavailable means the provider was unavailable (rate limit, outage):
 	// the trial says nothing about the agent.
-	Unavailable bool          `json:"unavailable,omitempty"`
-	Turns       int           `json:"turns"`
-	ToolCalls   int           `json:"tool_calls"`
-	Usage       llm.Usage     `json:"usage"`
-	CostUSD     float64       `json:"cost_usd"`
-	CostUnknown bool          `json:"cost_unknown,omitempty"`
-	Duration    time.Duration `json:"duration_ns"`
-	Calls       []Call        `json:"calls,omitempty"`
+	Unavailable bool      `json:"unavailable,omitempty"`
+	Turns       int       `json:"turns"`
+	ToolCalls   int       `json:"tool_calls"`
+	Usage       llm.Usage `json:"usage"`
+	// AnsweredBy counts the model replies by who wrote them
+	// (llm.Message.Origin), when a fallback chain or cascade answers.
+	AnsweredBy  map[string]int `json:"answered_by,omitempty"`
+	CostUSD     float64        `json:"cost_usd"`
+	CostUnknown bool           `json:"cost_unknown,omitempty"`
+	Duration    time.Duration  `json:"duration_ns"`
+	Calls       []Call         `json:"calls,omitempty"`
 }
 
 // Result is every trial of one scenario.
@@ -185,7 +188,7 @@ func (r Runner) trial(ctx context.Context, sc Scenario) Trial {
 	t := Trial{
 		Status: st.Status, Output: st.Output, Turns: st.Turns, ToolCalls: st.ToolCalls,
 		Usage: st.Usage, CostUSD: st.CostUSD, CostUnknown: st.CostUnknown,
-		Duration: time.Since(start), Calls: rec.calls(),
+		Duration: time.Since(start), Calls: rec.calls(), AnsweredBy: answeredBy(st.Messages),
 	}
 	if runErr != nil {
 		t.Error = runErr.Error()
@@ -426,4 +429,19 @@ func normalize(s string) string {
 		}
 		return unicode.ToLower(r)
 	}, s)
+}
+
+// answeredBy counts assistant messages by Origin, or returns nil if none
+// has one.
+func answeredBy(msgs []llm.Message) map[string]int {
+	var n map[string]int
+	for _, m := range msgs {
+		if m.Role == llm.RoleAssistant && m.Origin != "" {
+			if n == nil {
+				n = map[string]int{}
+			}
+			n[m.Origin]++
+		}
+	}
+	return n
 }
