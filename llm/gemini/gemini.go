@@ -184,6 +184,13 @@ type wirePart struct {
 	ThoughtSignature string            `json:"thoughtSignature,omitempty"`
 	FunctionCall     *functionCall     `json:"functionCall,omitempty"`
 	FunctionResponse *functionResponse `json:"functionResponse,omitempty"`
+	InlineData       *inlineData       `json:"inlineData,omitempty"`
+}
+
+// inlineData is a file sent with the request (an image or a PDF).
+type inlineData struct {
+	MIMEType string `json:"mimeType"`
+	Data     []byte `json:"data"` // base64 in JSON
 }
 
 type functionCall struct {
@@ -316,6 +323,14 @@ func encodeRequest(req llm.Request) (wireRequest, error) {
 	}
 
 	for _, m := range req.Messages {
+		for _, p := range m.Parts {
+			if p.Type == llm.PartMedia && p.Media.URL != "" {
+				// fileData only takes files uploaded to Google, so a web
+				// URL is refused here rather than by the API.
+				return w, &llm.Error{Provider: "gemini", Kind: llm.ErrInvalidRequest,
+					Message: "Gemini takes images and PDFs as bytes, not URLs: download " + p.Media.URL + " and pass it as Media.Data"}
+			}
+		}
 		role := "user" // tool results travel in user turns
 		if m.Role == llm.RoleAssistant {
 			role = "model"
@@ -352,6 +367,8 @@ func encodeParts(parts []llm.Part) []wirePart {
 			if p.Text != "" {
 				out = append(out, wirePart{Text: ptr(p.Text)})
 			}
+		case llm.PartMedia:
+			out = append(out, wirePart{InlineData: &inlineData{MIMEType: p.Media.MIMEType, Data: p.Media.Data}})
 		case llm.PartThinking:
 			t := p.Thinking
 			switch {

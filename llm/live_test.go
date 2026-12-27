@@ -13,8 +13,15 @@
 package llm_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"net/http"
 	"os"
 	"strings"
@@ -104,7 +111,7 @@ func providers() []liveProvider {
 			name: "groq-responses", modelEnv: "ARDVANE_GROQ_MODEL", keyEnvs: []string{"GROQ_API_KEY"},
 			prefs: []string{"gpt-oss-20b", "gpt-oss"},
 			newClient: func(k string) (llm.Client, error) {
-				return openai.New(k, openai.WithBaseURL(openai.GroqBaseURL), openai.WithName("groq"), openai.WithStreaming(streamOn()))
+				return openai.New(k, openai.WithBaseURL(openai.GroqBaseURL), openai.WithName("groq"), openai.WithPDFInput(false), openai.WithStreaming(streamOn()))
 			},
 			bad: func() (llm.Client, error) {
 				return openai.New("invalid-key-for-test", openai.WithBaseURL(openai.GroqBaseURL), openai.WithName("groq"))
@@ -387,6 +394,83 @@ func TestLiveEffort(t *testing.T) {
 					t.Errorf("final answer ignores the tool result: %q", final.Message.Text())
 				}
 			})
+		})
+	}
+}
+
+// redSquare is a synthetic 64x64 PNG, solid red.
+func redSquare(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 64, 64))
+	draw.Draw(img, img.Bounds(), &image.Uniform{C: color.RGBA{R: 220, G: 20, B: 20, A: 255}}, image.Point{}, draw.Src)
+	var b bytes.Buffer
+	if err := png.Encode(&b, img); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// codeWordPDF is a synthetic one-page PDF whose only text is a code word.
+func codeWordPDF() []byte {
+	stream := "BT /F1 24 Tf 72 700 Td (The code word is PELICAN.) Tj ET"
+	objs := []string{
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(stream), stream),
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+	}
+	var b bytes.Buffer
+	b.WriteString("%PDF-1.4\n")
+	offsets := make([]int, len(objs))
+	for i, o := range objs {
+		offsets[i] = b.Len()
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, o)
+	}
+	xref := b.Len()
+	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(objs)+1)
+	for _, off := range offsets {
+		fmt.Fprintf(&b, "%010d 00000 n \n", off)
+	}
+	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, xref)
+	return b.Bytes()
+}
+
+// TestLiveMedia sends a synthetic image and a synthetic PDF. The model must
+// support vision (ARDVANE_<PROVIDER>_MODEL picks one). A medium the adapter
+// refuses before sending (Gemini URLs, PDFs over most Chat Completions
+// servers) is logged and skipped.
+func TestLiveMedia(t *testing.T) {
+	for _, p := range providers() {
+		t.Run(p.name, func(t *testing.T) {
+			c := p.client(t)
+			model := p.pickModel(t, c)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			for _, tc := range []struct {
+				name, question, want string
+				part                 llm.Part
+			}{
+				{"image", "What colour is this square? Answer in one word.", "red", llm.ImagePart("image/png", redSquare(t))},
+				{"pdf", "What is the code word in this document? Answer with the word only.", "pelican", llm.PDFPart("code.pdf", codeWordPDF())},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					resp, err := c.Chat(ctx, llm.Request{Model: model, MaxTokens: 1024, Messages: []llm.Message{
+						{Role: llm.RoleUser, Parts: []llm.Part{tc.part, llm.TextPart(tc.question)}},
+					}})
+					var e *llm.Error
+					if errors.As(err, &e) && e.Kind == llm.ErrInvalidRequest && e.Status == 0 {
+						t.Skipf("refused by the adapter before sending: %v", err)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Logf("reply %q usage %+v", resp.Message.Text(), resp.Usage)
+					if !strings.Contains(strings.ToLower(resp.Message.Text()), tc.want) {
+						t.Errorf("reply %q, want %q", resp.Message.Text(), tc.want)
+					}
+				})
+			}
 		})
 	}
 }

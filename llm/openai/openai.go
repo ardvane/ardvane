@@ -15,11 +15,13 @@ package openai
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,6 +45,7 @@ type Client struct {
 	hc      *http.Client
 	stream  bool
 	limits  httpx.StreamLimits
+	noPDF   bool
 }
 
 var (
@@ -60,6 +63,12 @@ func WithBaseURL(u string) Option { return func(c *Client) { c.baseURL = strings
 // WithName sets the provider name used in errors and llm.Error.Provider
 // (default "openai"), for servers other than OpenAI.
 func WithName(name string) Option { return func(c *Client) { c.name = name } }
+
+// WithPDFInput says whether the server reads PDFs (input_file parts).
+// OpenAI does, so the default is on; Groq's Responses API refuses them
+// (400, checked 2026-12-27), so pass false for it to have PDFs refused
+// before sending, with a clearer message.
+func WithPDFInput(on bool) Option { return func(c *Client) { c.noPDF = !on } }
 
 // WithHTTPClient sets the HTTP client. Use it for timeouts and transports.
 func WithHTTPClient(hc *http.Client) Option { return func(c *Client) { c.hc = hc } }
@@ -103,6 +112,21 @@ func (c *Client) header() http.Header {
 func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Response, error) {
 	if err := req.Validate(); err != nil {
 		return llm.Response{}, fmt.Errorf("%s: %w", c.name, err)
+	}
+	for _, m := range req.Messages {
+		for _, p := range m.Parts {
+			if p.Type != llm.PartMedia || !p.Media.IsPDF() {
+				continue
+			}
+			switch {
+			case c.noPDF:
+				return llm.Response{}, &llm.Error{Provider: c.name, Kind: llm.ErrInvalidRequest,
+					Message: c.name + " doesn't read PDFs; extract the text, or use a provider that reads them"}
+			case p.Media.URL != "":
+				return llm.Response{}, &llm.Error{Provider: c.name, Kind: llm.ErrInvalidRequest,
+					Message: "PDFs are sent as bytes, not URLs: download " + p.Media.URL + " and pass it as Media.Data"}
+			}
+		}
 	}
 	body := encodeRequest(req)
 	var w wireResponse
@@ -206,8 +230,19 @@ type wireTool struct {
 // Input items. Each is marshalled to its own JSON object so reasoning items
 // can be sent back byte for byte.
 type inputMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role string `json:"role"`
+	// Content is a string, or []inputContent for a user message with
+	// images or files.
+	Content any `json:"content"`
+}
+
+// inputContent is one part of a user message's content.
+type inputContent struct {
+	Type     string `json:"type"` // input_text, input_image or input_file
+	Text     string `json:"text,omitempty"`
+	ImageURL string `json:"image_url,omitempty"`
+	Filename string `json:"filename,omitempty"`
+	FileData string `json:"file_data,omitempty"`
 }
 
 type inputFunctionCall struct {
@@ -287,7 +322,7 @@ func encodeRequest(req llm.Request) wireRequest {
 	for _, m := range req.Messages {
 		switch m.Role {
 		case llm.RoleUser:
-			add(inputMessage{Role: "user", Content: m.Text()})
+			add(inputMessage{Role: "user", Content: userContent(m)})
 		case llm.RoleAssistant:
 			// Items go back in the order they came: a reasoning item must
 			// precede the function call it led to.
@@ -450,4 +485,24 @@ func decodeResponse(w wireResponse, provider string) (llm.Response, error) {
 			ThinkingTokens:  u.OutputTokensDetails.ReasoningTokens,
 		},
 	}, nil
+}
+
+// userContent is a user message's text, or its parts when it has images or
+// files.
+func userContent(m llm.Message) any {
+	if !slices.ContainsFunc(m.Parts, func(p llm.Part) bool { return p.Type == llm.PartMedia }) {
+		return m.Text()
+	}
+	var out []inputContent
+	for _, p := range m.Parts {
+		switch {
+		case p.Type == llm.PartText:
+			out = append(out, inputContent{Type: "input_text", Text: p.Text})
+		case p.Type == llm.PartMedia && p.Media.IsPDF():
+			out = append(out, inputContent{Type: "input_file", Filename: cmp.Or(p.Media.Name, "document.pdf"), FileData: p.Media.DataURL()})
+		case p.Type == llm.PartMedia:
+			out = append(out, inputContent{Type: "input_image", ImageURL: cmp.Or(p.Media.URL, p.Media.DataURL())})
+		}
+	}
+	return out
 }
