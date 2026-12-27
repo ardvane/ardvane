@@ -215,7 +215,7 @@ func (r *runner) run(ctx context.Context) int {
 	case prev.ID != "":
 		verb = "following up on " + prev.ID + " in"
 	}
-	fmt.Fprintf(r.env.Stderr, "ardvane (experimental): %s session %s with %s / %s\n", verb, id, choice.Provider, choice.Model)
+	fmt.Fprintf(r.env.Stderr, "ardvane (experimental): %s session %s with %s / %s\n", verb, id, choice.Provider, choice.Label())
 
 	var st ardvane.State
 	if resume {

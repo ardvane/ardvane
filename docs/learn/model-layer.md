@@ -99,6 +99,10 @@ Which errors justify a switch: anything another provider may not share, such as 
 
 Ardvane's version: `route.NewFallback`, which tags each reply's `Origin`, rewrites history for each entry and passes over a failed entry for a cooldown (ADR-0016).
 
+A cascade's whole value depends on its check. Asking the model how sure it is doesn't work: models are overconfident, and chat APIs with tools rarely expose token probabilities. A judge model on every reply spends a call to save one. What remains is to check what can be verified in the reply itself: was it cut off, refused or empty, are its tool calls well formed. Then add the checks only the host can run (tests pass, policy holds). Those cost nothing, but they can't see a plausible wrong answer.
+
+Ardvane's version: `route.NewCascade` with `route.Basic` plus host checks, configurable through `ARDVANE_CASCADE` (ADR-0017).
+
 ## Sources
 
 - Anthropic: [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs), [schema rules](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules), [List Models](https://platform.claude.com/docs/en/api/models/list)

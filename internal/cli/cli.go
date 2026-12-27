@@ -62,6 +62,9 @@ Usage:
 The provider comes from the environment: ANTHROPIC_API_KEY, OPENAI_API_KEY,
 GEMINI_API_KEY, DEEPSEEK_API_KEY or DASHSCOPE_API_KEY, or a running Ollama.
 Set ARDVANE_PROVIDER or ARDVANE_MODEL (or the flags) to choose.
+ARDVANE_FALLBACK=model,... adds backups for when the model fails;
+ARDVANE_CASCADE=model,... adds stronger models asked only when a reply
+fails basic checks. Entries are [provider:]model.
 
 The agent can read the project's files (not .env files, keys, .git or
 .ardvane). It can't change files or run commands yet.

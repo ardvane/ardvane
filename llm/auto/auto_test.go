@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/ardvane/ardvane/llm/auto"
+	"github.com/ardvane/ardvane/llm/route"
 )
 
 // fakeProvider is an OpenAI-compatible server (also Ollama's /api/tags).
@@ -333,5 +334,91 @@ func TestOllamaIsStreamedOthersAreNot(t *testing.T) {
 	}
 	if len(g.streamed) == 0 || g.streamed[0] {
 		t.Errorf("openai probe streamed=%v", g.streamed)
+	}
+}
+
+func routeEnv(srvURL string, extra map[string]string) auto.Option {
+	vars := map[string]string{"OPENAI_API_KEY": "test-key-not-real", "ARDVANE_MODEL": "small"}
+	for k, v := range extra {
+		vars[k] = v
+	}
+	return env(vars)
+}
+
+// ARDVANE_CASCADE and ARDVANE_FALLBACK wrap the chosen model in a route,
+// probing every entry first.
+func TestRoutesFromEnv(t *testing.T) {
+	for _, tc := range []struct {
+		name, variable, want string
+	}{
+		{"cascade", "ARDVANE_CASCADE", "cascade: small > big > huge"},
+		{"fallback", "ARDVANE_FALLBACK", "fallback: small, big, huge"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeProvider{models: []string{"small", "big", "huge"}}
+			srv := f.serve(t)
+			c, err := auto.FromEnv(context.Background(), routeEnv(srv.URL, map[string]string{tc.variable: " big, openai:huge ,"}),
+				auto.WithBaseURL("openai", srv.URL+"/v1"), noOllama(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.Route != tc.want || c.Label() != tc.want || c.Model != "small" || c.Provider != "openai" {
+				t.Errorf("choice %+v", c)
+			}
+			_, isCascade := c.Client.(*route.Cascade)
+			_, isFallback := c.Client.(*route.Fallback)
+			if isCascade != (tc.name == "cascade") || isFallback != (tc.name == "fallback") {
+				t.Errorf("client is %T", c.Client)
+			}
+			if !slices.Equal(f.probed, []string{"small", "big", "huge"}) {
+				t.Errorf("probed %v", f.probed)
+			}
+		})
+	}
+}
+
+func TestRouteEnvErrors(t *testing.T) {
+	f := &fakeProvider{models: []string{"small", "big"}, broken: map[string]bool{"gone": true}}
+	srv := f.serve(t)
+	tests := []struct {
+		name string
+		vars map[string]string
+		want string
+	}{
+		{"both", map[string]string{"ARDVANE_CASCADE": "big", "ARDVANE_FALLBACK": "big"}, "not both"},
+		{"empty list", map[string]string{"ARDVANE_CASCADE": " , "}, "ARDVANE_CASCADE lists no models"},
+		{"entry doesn't answer", map[string]string{"ARDVANE_FALLBACK": "gone"}, "fallback entry gone doesn't answer"},
+		{"other provider without key", map[string]string{"ARDVANE_CASCADE": "gemini:gemini-flash-latest"}, "entry gemini:gemini-flash-latest needs GEMINI_API_KEY or GOOGLE_API_KEY"},
+		{"ollama not running", map[string]string{"ARDVANE_FALLBACK": "ollama:llama3.2"}, "Ollama is not running"},
+		{"same name twice", map[string]string{"ARDVANE_FALLBACK": "small"}, "used twice"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := auto.FromEnv(context.Background(), routeEnv(srv.URL, tt.vars), auto.WithBaseURL("openai", srv.URL+"/v1"), noOllama(t))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("err = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// An entry naming another provider gets that provider's client; a prefix
+// that isn't a provider name is part of the model ID.
+func TestRouteEntriesOnOtherProviders(t *testing.T) {
+	f := &fakeProvider{models: []string{"small"}}
+	srv := f.serve(t)
+	g := &fakeProvider{models: []string{"llama3.2:latest"}}
+	srv2 := g.serve(t)
+	c, err := auto.FromEnv(context.Background(),
+		routeEnv(srv.URL, map[string]string{"DEEPSEEK_API_KEY": "other-test-key", "ARDVANE_FALLBACK": "deepseek:llama3.2:latest, mistral:7b"}),
+		auto.WithBaseURL("openai", srv.URL+"/v1"), auto.WithBaseURL("deepseek", srv2.URL+"/v1"), noOllama(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Route != "fallback: small, deepseek:llama3.2:latest, mistral:7b" {
+		t.Errorf("route %q", c.Route)
+	}
+	if !slices.Equal(g.probed, []string{"llama3.2:latest"}) || !slices.Equal(f.probed, []string{"small", "mistral:7b"}) {
+		t.Errorf("probed openai %v, deepseek %v", f.probed, g.probed)
 	}
 }

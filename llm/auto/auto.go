@@ -14,6 +14,11 @@
 // ARDVANE_PROVIDER picks one explicitly and ARDVANE_MODEL a model
 // (or use WithProvider and WithModel).
 //
+// ARDVANE_FALLBACK=model,... adds backup models tried when the chosen one
+// fails (route.Fallback); ARDVANE_CASCADE=model,... adds stronger models
+// asked only when a reply fails route.Basic (route.Cascade). Entries are
+// [provider:]model, for example "gpt-oss-120b" or "gemini:gemini-flash-latest".
+//
 // OpenAI is reached through its Responses API (llm/openai), which carries
 // reasoning across tool calls. With OPENAI_BASE_URL set, the server is
 // assumed to speak only Chat Completions (llm/openaicompat), as most
@@ -43,13 +48,27 @@ import (
 	"github.com/ardvane/ardvane/llm/gemini"
 	"github.com/ardvane/ardvane/llm/openai"
 	"github.com/ardvane/ardvane/llm/openaicompat"
+	"github.com/ardvane/ardvane/llm/route"
 )
 
 // Choice is the provider and model to use.
 type Choice struct {
 	Client   llm.Client
 	Provider string
-	Model    string
+	// Model is the model to request: the first (or cheapest) one when
+	// Client is a fallback chain or cascade, which choose per call.
+	Model string
+	// Route describes the chain or cascade when one was built
+	// (ARDVANE_FALLBACK, ARDVANE_CASCADE), else "".
+	Route string
+}
+
+// Label is Model, or Route when there is one, for display.
+func (c Choice) Label() string {
+	if c.Route != "" {
+		return c.Route
+	}
+	return c.Model
 }
 
 // ErrNoProvider means no API key was set and no local Ollama answered.
@@ -144,17 +163,95 @@ func FromEnv(ctx context.Context, opts ...Option) (Choice, error) {
 	if err != nil {
 		return Choice{}, err
 	}
-	if c.model != "" {
-		if err := llm.ProbeModel(ctx, client, c.model, c.probeTimeout); err != nil {
-			return Choice{}, fmt.Errorf("auto: %s model %s doesn't answer: %w", p.name, c.model, err)
+	model := c.model
+	if model != "" {
+		if err := llm.ProbeModel(ctx, client, model, c.probeTimeout); err != nil {
+			return Choice{}, fmt.Errorf("auto: %s model %s doesn't answer: %w", p.name, model, err)
 		}
-		return Choice{Client: client, Provider: p.name, Model: c.model}, nil
-	}
-	model, err := c.chooseModel(ctx, p, client)
-	if err != nil {
+	} else if model, err = c.chooseModel(ctx, p, client); err != nil {
 		return Choice{}, err
 	}
-	return Choice{Client: client, Provider: p.name, Model: model}, nil
+	return c.route(ctx, Choice{Client: client, Provider: p.name, Model: model})
+}
+
+// route wraps the choice in a fallback chain (ARDVANE_FALLBACK) or a
+// cascade (ARDVANE_CASCADE) when one is asked for. Each is a comma-separated
+// list of [provider:]model entries that come after the chosen model: backups
+// in order, or stronger tiers in order. An entry without a provider uses the
+// chosen provider. Every entry is probed first, so a mistyped model fails
+// here and not in the middle of a run.
+func (c *config) route(ctx context.Context, first Choice) (Choice, error) {
+	fallback := strings.TrimSpace(c.getenv("ARDVANE_FALLBACK"))
+	cascade := strings.TrimSpace(c.getenv("ARDVANE_CASCADE"))
+	if fallback == "" && cascade == "" {
+		return first, nil
+	}
+	if fallback != "" && cascade != "" {
+		return Choice{}, errors.New("auto: set ARDVANE_FALLBACK or ARDVANE_CASCADE, not both")
+	}
+	list, kind, sep := fallback, "fallback", ", "
+	if cascade != "" {
+		list, kind, sep = cascade, "cascade", " > "
+	}
+	entries := []route.Entry{{Name: first.Model, Client: first.Client, Model: first.Model}}
+	names := []string{first.Model}
+	for _, spec := range strings.Split(list, ",") {
+		spec = strings.TrimSpace(spec)
+		if spec == "" {
+			continue
+		}
+		e, err := c.entry(ctx, first, spec)
+		if err != nil {
+			return Choice{}, err
+		}
+		if err := llm.ProbeModel(ctx, e.Client, e.Model, c.probeTimeout); err != nil {
+			return Choice{}, fmt.Errorf("auto: %s entry %s doesn't answer: %w", kind, spec, err)
+		}
+		entries = append(entries, e)
+		names = append(names, e.Name)
+	}
+	if len(entries) == 1 {
+		return Choice{}, fmt.Errorf("auto: ARDVANE_%s lists no models", strings.ToUpper(kind))
+	}
+	var client llm.Client
+	var err error
+	if kind == "cascade" {
+		client, err = route.NewCascade(entries)
+	} else {
+		client, err = route.NewFallback(entries)
+	}
+	if err != nil {
+		return Choice{}, fmt.Errorf("auto: %w", err)
+	}
+	first.Client, first.Route = client, kind+": "+strings.Join(names, sep)
+	return first, nil
+}
+
+// entry builds the route entry for one [provider:]model spec. The prefix
+// counts as a provider only if it names one, since model IDs contain
+// colons too (llama3.2:latest).
+func (c *config) entry(ctx context.Context, first Choice, spec string) (route.Entry, error) {
+	name, model, found := strings.Cut(spec, ":")
+	if !found || !slices.Contains(Names(), name) || model == "" {
+		return route.Entry{Name: spec, Client: first.Client, Model: spec}, nil
+	}
+	if name == first.Provider {
+		return route.Entry{Name: model, Client: first.Client, Model: model}, nil
+	}
+	ps := providers()
+	p := ps[slices.IndexFunc(ps, func(p provider) bool { return p.name == name })]
+	key := c.key(p)
+	switch {
+	case p.name == "ollama" && !c.ollamaUp(ctx):
+		return route.Entry{}, fmt.Errorf("auto: entry %s: Ollama is not running at %s", spec, c.ollamaURL())
+	case p.name != "ollama" && key == "":
+		return route.Entry{}, fmt.Errorf("auto: entry %s needs %s", spec, strings.Join(p.keys, " or "))
+	}
+	client, err := c.client(p, key)
+	if err != nil {
+		return route.Entry{}, err
+	}
+	return route.Entry{Name: spec, Client: client, Model: model}, nil
 }
 
 // pick returns the provider to use and its key.

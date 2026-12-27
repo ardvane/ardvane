@@ -1,5 +1,7 @@
 // Package route puts several models behind one llm.Client: a fallback
-// chain that moves to the next model when one fails (ADR-0016).
+// chain that moves to the next model when one fails (ADR-0016), and a
+// cascade that asks a cheap model first and a stronger one only when the
+// reply fails a check (ADR-0017).
 package route
 
 import (
@@ -81,23 +83,10 @@ func WithClock(now func() time.Time) Option { return func(f *Fallback) { f.now =
 
 // NewFallback returns a chain of entries, tried in the order given.
 func NewFallback(entries []Entry, opts ...Option) (*Fallback, error) {
-	if len(entries) == 0 {
-		return nil, errors.New("route: a fallback chain needs at least one entry")
-	}
 	f := &Fallback{cooldown: DefaultCooldown, now: time.Now, fallsBack: FallsBack, until: map[string]time.Time{}}
-	seen := map[string]bool{}
-	for i, e := range entries {
-		if e.Client == nil || e.Model == "" {
-			return nil, fmt.Errorf("route: entry %d needs a client and a model", i)
-		}
-		if e.Name == "" {
-			e.Name = e.Model
-		}
-		if seen[e.Name] {
-			return nil, fmt.Errorf("route: entry name %q is used twice; set Entry.Name", e.Name)
-		}
-		seen[e.Name] = true
-		f.entries = append(f.entries, e)
+	var err error
+	if f.entries, err = checkEntries(entries); err != nil {
+		return nil, err
 	}
 	for _, o := range opts {
 		o(f)
@@ -187,34 +176,9 @@ func (f *Fallback) recovered(name string) {
 	f.mu.Unlock()
 }
 
-// historyFor returns msgs as entry name may receive them: assistant
-// messages another entry wrote lose their provider state, and any left
-// with no parts are dropped.
+// historyFor returns msgs as entry name may receive them (see historyFor).
 func (f *Fallback) historyFor(msgs []llm.Message, name string) []llm.Message {
-	first := f.entries[0].Name
-	var out []llm.Message
-	for i, m := range msgs {
-		origin := m.Origin
-		if origin == "" {
-			origin = first
-		}
-		if m.Role != llm.RoleAssistant || origin == name {
-			if out != nil {
-				out = append(out, m)
-			}
-			continue
-		}
-		if out == nil {
-			out = append(make([]llm.Message, 0, len(msgs)), msgs[:i]...)
-		}
-		if s := m.WithoutProviderState(); len(s.Parts) > 0 {
-			out = append(out, s)
-		}
-	}
-	if out == nil {
-		return msgs // nothing to change: no copy
-	}
-	return out
+	return historyFor(msgs, name, f.entries[0].Name)
 }
 
 // chainError reports every entry's failure as one *llm.Error. Its kind is

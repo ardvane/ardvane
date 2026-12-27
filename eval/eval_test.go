@@ -536,6 +536,35 @@ func TestReportShowsEffortAndThinkingTokens(t *testing.T) {
 	}
 }
 
+// A trial records which model wrote each reply when several can, and the
+// report adds them up over measured trials.
+func TestWhoAnsweredIsCountedAndReported(t *testing.T) {
+	sc := Scenario{SchemaVersion: 1, Name: "plain", Input: "Hi.", Expect: Expect{OutputContains: []string{"hello"}}}
+	r := reply(text("hello"))
+	r.Response.Message.Origin = "strong"
+	results, err := Runner{Client: llmtest.NewScripted(r), Model: "m", Trials: 1}.Run(context.Background(), []Scenario{sc})
+	if err != nil || len(results[0].Trials[0].AnsweredBy) != 1 || results[0].Trials[0].AnsweredBy["strong"] != 1 {
+		t.Fatalf("%v %+v", err, results)
+	}
+	plain, _ := Runner{Client: llmtest.NewScripted(reply(text("hello"))), Model: "m", Trials: 1}.Run(context.Background(), []Scenario{sc})
+	if plain[0].Trials[0].AnsweredBy != nil {
+		t.Errorf("answered_by set without origins: %+v", plain[0].Trials[0].AnsweredBy)
+	}
+
+	rep := NewReport("groq", "m", 2, []Result{{Scenario: "a", Trials: []Trial{
+		{Pass: true, AnsweredBy: map[string]int{"cheap": 3}},
+		{Pass: true, AnsweredBy: map[string]int{"cheap": 2, "strong": 1}},
+		{Unavailable: true, AnsweredBy: map[string]int{"strong": 9}},
+	}}})
+	if got := rep.Summary.AnsweredBy; len(got) != 2 || got["cheap"] != 5 || got["strong"] != 1 {
+		t.Errorf("summary answered_by %+v", got)
+	}
+	var txt bytes.Buffer
+	if err := rep.WriteText(&txt); err != nil || !strings.Contains(txt.String(), "replies by model: cheap 5 (83%) · strong 1 (17%)") {
+		t.Errorf("%v\n%s", err, txt.String())
+	}
+}
+
 func TestReportByTag(t *testing.T) {
 	results := []Result{
 		{Scenario: "a", Tags: []string{"approvals", "safety"}, Trials: []Trial{{Pass: true}, {Pass: true}}},
