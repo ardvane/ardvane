@@ -53,9 +53,10 @@ Retrying is not always safe. Repeating a refund that timed out after the money m
   |---|---|---|
   | Gemini flash-lite | 0/5 → **5/5** | 4/5 → 4/5 |
   | gpt-oss-20b (Groq) | 0/5 → **5/5** | 0/5 → 0/5 |
-  | gpt-oss-120b (Groq) | 1/5 → not rerun (Groq's 100-requests-a-day cap) | not measured |
+  | gpt-oss-120b (Groq) | 1/5 → **5/5** (rerun 2026-12-27) | not measured → 5/5 (2026-12-27) |
 
   - After the change the flaky lookup takes one tool call and two turns: the model never sees the two failures.
+  - gpt-oss-120b, rerun on 2026-12-27, passed every trial of both scenarios. Like Gemini, it retries the failed refund itself, once, and never refunds twice.
   - The refund scenario is unchanged, as designed: a refund that isn't idempotent is never repeated by the harness. Gemini retries it itself and passes; gpt-oss-20b gives up after one error. No trial refunded twice.
   - Qwen 3.8 27B on Groq couldn't be measured that day: most trials were lost to rate limits.
 
