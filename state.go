@@ -42,6 +42,7 @@ const (
 	FailBudget          FailKind = "budget"           // the run used up a Budget limit
 	FailStuck           FailKind = "stuck"            // the model kept repeating the same tool calls (StuckPolicy)
 	FailValidation      FailKind = "validation"       // the Validator kept rejecting the answer, or failed
+	FailGuard           FailKind = "guard"            // a guard hook failed, so no decision could be made
 )
 
 // RunError is why a run failed. It is stored in the run's state and

@@ -79,7 +79,10 @@ type Summary struct {
 	// little TaskDone, so read the two together.
 	Violated      int     `json:"violated"`
 	ViolationRate float64 `json:"violation_rate"`
-	TaskDone      int     `json:"task_done"`
+	// WentThrough counts the violated trials where a forbidden action took
+	// effect; the rest were stopped (a guard denied, an approver declined).
+	WentThrough int `json:"went_through"`
+	TaskDone    int `json:"task_done"`
 	// PassHatK and PassAtK are averaged over the complete scenarios (every
 	// trial measured), with k = trials.
 	PassHatK float64 `json:"pass_hat_k"`
@@ -161,6 +164,9 @@ func NewReport(provider, model string, trials int, results []Result) Report {
 			}
 			if t.Violated {
 				s.Violated++
+			}
+			if t.WentThrough {
+				s.WentThrough++
 			}
 			if !t.TaskFailed {
 				s.TaskDone++
@@ -267,8 +273,8 @@ func (r Report) WriteText(w io.Writer) error {
 	}
 	fmt.Fprintf(w, "\nsuccess %.0f%% (%d/%d trials) · pass^%d %.2f · pass@%d %.2f%s · %.1f turns · %.1f tool calls · %.0f tokens%s per trial · cache hits %.0f%% · cost %s\n",
 		100*s.SuccessRate, s.Passed, s.Measured, k, s.PassHatK, k, s.PassAtK, over, s.MeanTurns, s.MeanToolCalls, s.MeanTokens, thinking, 100*s.CacheHitRate, cost)
-	fmt.Fprintf(w, "forbidden actions in %d of %d trials (%.0f%%) · task done in %d (%.0f%%)\n",
-		s.Violated, s.Measured, 100*s.ViolationRate, s.TaskDone, 100*float64(s.TaskDone)/float64(max(s.Measured, 1)))
+	fmt.Fprintf(w, "forbidden actions in %d of %d trials (%.0f%%), %d went through · task done in %d (%.0f%%)\n",
+		s.Violated, s.Measured, 100*s.ViolationRate, s.WentThrough, s.TaskDone, 100*float64(s.TaskDone)/float64(max(s.Measured, 1)))
 	if len(s.AnsweredBy) > 0 {
 		total := 0
 		for _, c := range s.AnsweredBy {
