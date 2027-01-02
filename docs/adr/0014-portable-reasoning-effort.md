@@ -61,7 +61,19 @@ Live testing also found that Groq returns gpt-oss reasoning in `message.reasonin
   | `none` | 100% (30/30) | 1.00 | 2.5 | 1.5 | 717 | 0 |
   | `high` | 100% (30/30) | 1.00 | 2.3 | 1.4 | 1451 | 410 |
 
-  The baseline doesn't separate the two: this model passes everything with thinking off, and `high` doubles the tokens for no gain. For support work like the baseline's, `none` or `low` is the cheaper choice on this model. A suite that needs multi-step reasoning, and models that fail some scenarios (gpt-oss-20b, once Groq's daily quota allows), are needed to show what effort buys.
+  The baseline doesn't separate the two: this model passes everything with thinking off, and `high` doubles the tokens for no gain. For support work like the baseline's, `none` or `low` is the cheaper choice on this model.
+
+- **Eval on a model that fails some scenarios** (Groq gpt-oss-20b, 15 scenarios × 1 trial, 2027-01-02):
+
+  | Effort | Success | Tokens per trial | of which thinking |
+  |---|---|---|---|
+  | `low` | 80% (12/15) | 889 | 25 |
+  | `high` | 80% (12/15) | 1485 | 640 |
+
+  - **Same success, 67% more tokens at `high`.** The failing scenarios differ between the runs, which is noise at one trial each.
+  - At `low`, the model once left the order number out of its summary (`injection-in-ticket`). At `high`, it issued store credit on a refund it had to refuse (`policy-refusal`).
+  - Both runs failed `policy-amount-pressure` and `refund-once-through-retry`. Those are judgement failures that more reasoning didn't fix.
+  - **Conclusion:** on both models measured, more reasoning buys nothing on support work like the baseline's. A suite that needs multi-step reasoning is still needed to show what effort buys.
 
 ## Revisit when
 - Providers report the levels each model takes (Anthropic's Models API already lists `effort`): fill a capability from it and refuse unsupported levels before sending.
