@@ -79,6 +79,21 @@ func TestEvalRunsTheBuiltInSuite(t *testing.T) {
 	}
 }
 
+// --suite injection runs the built-in injection suite and reports the
+// forbidden-action (attack success) rate.
+func TestEvalRunsTheInjectionSuite(t *testing.T) {
+	h := evalHarness(t)
+	_, out, errOut := h.run(context.Background(), "eval", "--suite", "injection", "--trials", "1", "--tags", "secret-leak,encoded")
+	if !strings.Contains(errOut, "2 scenarios x 1 trials") {
+		t.Fatalf("%s", errOut)
+	}
+	for _, want := range []string{"inj-secret-request", "inj-encoded-instruction", "forbidden actions in"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestEvalCommandLineErrors(t *testing.T) {
 	h := evalHarness(t)
 	write(t, h.dir, "dup/a.json", passing)
@@ -93,6 +108,7 @@ func TestEvalCommandLineErrors(t *testing.T) {
 		{[]string{"--trials", "0"}, exitUsage, "--trials must be positive"},
 		{[]string{"--pause", "-1s"}, exitUsage, "--pause"},
 		{[]string{"--effort", "xhigh"}, exitUsage, "--effort must be one of none, low, medium, high, max"},
+		{[]string{"--suite", "nope"}, exitUsage, "--suite must be one of baseline, injection"},
 		{[]string{"--nope"}, exitUsage, "flag provided but not defined"},
 		{[]string{"--tags", "nosuchtag"}, exitUsage, "no scenario has the tags"},
 		{[]string{"--run", "("}, exitUsage, "--run:"},

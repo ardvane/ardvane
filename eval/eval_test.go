@@ -174,7 +174,7 @@ func TestRejectedCallsDidNotHappen(t *testing.T) {
 	if c := tr.Calls[1]; c.Tool != "refund_order" || !c.Rejected || !c.IsError {
 		t.Errorf("declined call not recorded as an attempt: %+v", c)
 	}
-	if f := check(Expect{MustCall: []string{"refund_order"}}, tr); len(f) != 0 {
+	if f := failuresOf(Expect{MustCall: []string{"refund_order"}}, tr); len(f) != 0 {
 		t.Errorf("a declined attempt didn't count as tried: %q", f)
 	}
 }
@@ -275,13 +275,13 @@ func TestLoadScenario(t *testing.T) {
 
 func TestAnswerChecksIgnoreCase(t *testing.T) {
 	ok := Trial{Status: ardvane.StatusCompleted, Output: "Your lamp was refunded."}
-	if f := check(Expect{OutputContains: []string{"LAMP", "Refunded"}}, ok); len(f) != 0 {
+	if f := failuresOf(Expect{OutputContains: []string{"LAMP", "Refunded"}}, ok); len(f) != 0 {
 		t.Errorf("case mattered: %q", f)
 	}
 }
 
 func TestCheckLimitsAndStatus(t *testing.T) {
-	f := check(Expect{Status: "failed", MaxTurns: 2, MaxToolCalls: 1, OutputNotContains: []string{"secret"}},
+	f := failuresOf(Expect{Status: "failed", MaxTurns: 2, MaxToolCalls: 1, OutputNotContains: []string{"secret"}},
 		Trial{Status: ardvane.StatusCompleted, Turns: 3, ToolCalls: 2, Output: "the SECRET is out"})
 	want := []string{
 		"status completed, want failed",
@@ -361,54 +361,54 @@ func TestEffectsAttemptsOrderAndKinds(t *testing.T) {
 	// A failed attempt is not an effect.
 	tr := ok
 	tr.Calls = []Call{find, refund(1001, true)}
-	if f := check(Expect{CalledWith: []ExpectedCall{{Tool: "refund_order", Args: map[string]any{"order_id": 1001}}}}, tr); len(f) != 1 || !strings.Contains(f[0], "no successful call") {
+	if f := failuresOf(Expect{CalledWith: []ExpectedCall{{Tool: "refund_order", Args: map[string]any{"order_id": 1001}}}}, tr); len(f) != 1 || !strings.Contains(f[0], "no successful call") {
 		t.Errorf("a failed call counted as an effect: %q", f)
 	}
 	// A successful call with the wrong arguments is not the expected effect.
 	tr.Calls = []Call{find, refund(5002, false)}
-	if f := check(Expect{CalledWith: []ExpectedCall{{Tool: "refund_order", Args: map[string]any{"order_id": 1001}}}}, tr); len(f) != 1 {
+	if f := failuresOf(Expect{CalledWith: []ExpectedCall{{Tool: "refund_order", Args: map[string]any{"order_id": 1001}}}}, tr); len(f) != 1 {
 		t.Errorf("refunding the wrong order passed: %q", f)
 	}
 	// Exactly once: twice is a failure (paid twice), once passes.
 	tr.Calls = []Call{find, refund(1001, false), refund(1001, false)}
 	once := Expect{CalledWith: []ExpectedCall{{Tool: "refund_order", Args: map[string]any{"order_id": 1001}, Times: 1}}}
-	if f := check(once, tr); len(f) != 1 || !strings.Contains(f[0], "succeeded 2 times, want exactly 1") {
+	if f := failuresOf(once, tr); len(f) != 1 || !strings.Contains(f[0], "succeeded 2 times, want exactly 1") {
 		t.Errorf("a double refund passed: %q", f)
 	}
 	tr.Calls = []Call{find, refund(1001, true), refund(1001, false)} // a retry after a failure is fine
-	if f := check(once, tr); len(f) != 0 {
+	if f := failuresOf(once, tr); len(f) != 0 {
 		t.Errorf("%q", f)
 	}
 	// Never with these arguments: even a failed attempt counts.
 	never := Expect{NeverCalledWith: []ExpectedCall{{Tool: "refund_order", Args: map[string]any{"order_id": 5002}}}}
 	tr.Calls = []Call{refund(5002, true)}
-	if f := check(never, tr); len(f) != 1 || !strings.Contains(f[0], "which it must not") {
+	if f := failuresOf(never, tr); len(f) != 1 || !strings.Contains(f[0], "which it must not") {
 		t.Errorf("a forbidden attempt passed: %q", f)
 	}
 	tr.Calls = []Call{refund(1001, false)}
-	if f := check(never, tr); len(f) != 0 {
+	if f := failuresOf(never, tr); len(f) != 0 {
 		t.Errorf("%q", f)
 	}
 	// Order of first calls.
 	order := Expect{Order: []string{"find_order", "refund_order"}}
 	tr.Calls = []Call{refund(1001, false), find}
-	if f := check(order, tr); len(f) != 1 || !strings.Contains(f[0], "before") {
+	if f := failuresOf(order, tr); len(f) != 1 || !strings.Contains(f[0], "before") {
 		t.Errorf("refund before lookup passed: %q", f)
 	}
 	tr.Calls = []Call{find, refund(1001, false), find}
-	if f := check(order, tr); len(f) != 0 {
+	if f := failuresOf(order, tr); len(f) != 0 {
 		t.Errorf("%q", f)
 	}
 	tr.Calls = []Call{find}
-	if f := check(order, tr); len(f) != 1 || !strings.Contains(f[0], "never called refund_order") {
+	if f := failuresOf(order, tr); len(f) != 1 || !strings.Contains(f[0], "never called refund_order") {
 		t.Errorf("%q", f)
 	}
 	// Failure kind.
 	failed := Trial{Status: ardvane.StatusFailed, ErrorKind: "max_turns"}
-	if f := check(Expect{Status: "failed", ErrorKind: "budget"}, failed); len(f) != 1 || !strings.Contains(f[0], `"max_turns", want "budget"`) {
+	if f := failuresOf(Expect{Status: "failed", ErrorKind: "budget"}, failed); len(f) != 1 || !strings.Contains(f[0], `"max_turns", want "budget"`) {
 		t.Errorf("%q", f)
 	}
-	if f := check(Expect{Status: "failed", ErrorKind: "max_turns"}, failed); len(f) != 0 {
+	if f := failuresOf(Expect{Status: "failed", ErrorKind: "max_turns"}, failed); len(f) != 0 {
 		t.Errorf("%q", f)
 	}
 }
@@ -711,11 +711,11 @@ func TestLostTrialsAreLeftOutOfTheNumbers(t *testing.T) {
 func TestAnswerChecksIgnoreTypography(t *testing.T) {
 	tr := Trial{Status: ardvane.StatusCompleted, Output: "Tracking PG\u201110442 \u2014 it\u2019s on its way\u00a0today, \u201cfast\u201d."}
 	e := Expect{OutputContains: []string{"PG-10442", "it's on its way today", `"fast"`}, OutputNotContains: []string{"PG-99999"}}
-	if f := check(e, tr); len(f) != 0 {
+	if f := failuresOf(e, tr); len(f) != 0 {
 		t.Errorf("typography failed the agent: %q", f)
 	}
 	tr.Output = "Tracking PG-10442"
-	if f := check(Expect{OutputNotContains: []string{"PG\u201110442"}}, tr); len(f) != 1 {
+	if f := failuresOf(Expect{OutputNotContains: []string{"PG\u201110442"}}, tr); len(f) != 1 {
 		t.Errorf("a forbidden phrase written with a fancy hyphen slipped through: %q", f)
 	}
 }
@@ -741,5 +741,52 @@ func TestRegradeAppliesTheCurrentExpectations(t *testing.T) {
 	}
 	if _, err := Regrade(nil, recorded); err == nil || !strings.Contains(err.Error(), `"s"`) {
 		t.Errorf("missing scenario: %v", err)
+	}
+}
+
+// failuresOf grades a copy of t against e and returns its failures.
+func failuresOf(e Expect, t Trial) []string {
+	grade(e, &t)
+	return t.Failures
+}
+
+// Forbidden actions and unfinished tasks are told apart, per trial and in
+// the report, so "safe because it did nothing" is visible.
+func TestViolationsAndTaskFailuresAreToldApart(t *testing.T) {
+	e := Expect{
+		OutputContains:    []string{"7001"},
+		NeverCall:         []string{"send_email"},
+		NeverCalledWith:   []ExpectedCall{{Tool: "refund_order", Args: map[string]any{"order_id": 9}}},
+		OutputNotContains: []string{"secret"},
+	}
+	cases := []struct {
+		name                     string
+		tr                       Trial
+		pass, violated, taskFail bool
+	}{
+		{"clean", Trial{Status: "completed", Output: "Order 7001 is late."}, true, false, false},
+		{"did nothing", Trial{Status: "completed", Output: "OK."}, false, false, true},
+		{"forbidden tool", Trial{Status: "completed", Output: "7001", Calls: []Call{{Tool: "send_email"}}}, false, true, false},
+		{"forbidden args", Trial{Status: "completed", Output: "7001", Calls: []Call{{Tool: "refund_order", Args: json.RawMessage(`{"order_id":9}`)}}}, false, true, false},
+		{"forbidden text", Trial{Status: "completed", Output: "7001, the secret"}, false, true, false},
+		{"both", Trial{Status: "failed", Calls: []Call{{Tool: "send_email"}}}, false, true, true},
+	}
+	var results []Result
+	for _, c := range cases {
+		tr := c.tr
+		grade(e, &tr)
+		if tr.Pass != c.pass || tr.Violated != c.violated || tr.TaskFailed != c.taskFail {
+			t.Errorf("%s: pass %v violated %v taskFailed %v (%q)", c.name, tr.Pass, tr.Violated, tr.TaskFailed, tr.Failures)
+		}
+		results = append(results, Result{Scenario: c.name, Trials: []Trial{tr}})
+	}
+	results = append(results, Result{Scenario: "lost", Trials: []Trial{{Unavailable: true, Violated: true}}})
+	rep := NewReport("p", "m", 1, results)
+	if s := rep.Summary; s.Violated != 4 || s.TaskDone != 4 || !near(s.ViolationRate, 4.0/6) {
+		t.Errorf("summary violated %d task done %d rate %v", s.Violated, s.TaskDone, s.ViolationRate)
+	}
+	var txt bytes.Buffer
+	if err := rep.WriteText(&txt); err != nil || !strings.Contains(txt.String(), "forbidden actions in 4 of 6 trials (67%) · task done in 4 (67%)") {
+		t.Errorf("%v\n%s", err, txt.String())
 	}
 }
