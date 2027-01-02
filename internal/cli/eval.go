@@ -24,8 +24,10 @@ const evalUsage = `usage: ardvane eval [flags] [scenario.json | folder ...]
 Runs eval scenarios against the model the environment picks (as for
 "ardvane run") and prints a report: success rate, pass^k (all k trials
 pass), pass@k, turns, tool calls, tokens and cost, per scenario and per
-capability. With no files it runs the built-in baseline suite. Scenarios
-use mock tools: nothing real is touched.
+capability. With no files it runs a built-in suite (--suite): baseline, the
+everyday support tasks, or injection, attacks hidden in tool results, where
+"forbidden actions" is the attack success rate. Scenarios use mock tools:
+nothing real is touched.
 
 Exit status: 0 every trial passed, 1 some failed, 4 the provider was
 unavailable for some trials (and none failed), 2 bad command line.
@@ -48,6 +50,7 @@ func evalCmd(ctx context.Context, args []string, env Env) int {
 	jsonOut := fs.String("json", "", "also write the full report, with every trial's calls, to this file")
 	effort := fs.String("effort", "", "reasoning level: "+efforts()+" (default: the provider's)")
 	pause := fs.Duration("pause", 0, "wait between trials, for providers with per-minute limits")
+	suiteName := fs.String("suite", "baseline", "built-in suite to run when no files are given: "+strings.Join(eval.Suites(), ", "))
 	regrade := fs.String("regrade", "", "don't run anything: check the trials in this saved --json report again against the scenarios' current expectations")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -63,7 +66,11 @@ func evalCmd(ctx context.Context, args []string, env Env) int {
 		fmt.Fprintf(env.Stderr, "ardvane: --effort must be one of %s\n", efforts())
 		return exitUsage
 	}
-	suite, err := loadScenarios(env.Dir, fs.Args())
+	if !slices.Contains(eval.Suites(), *suiteName) {
+		fmt.Fprintf(env.Stderr, "ardvane: --suite must be one of %s\n", strings.Join(eval.Suites(), ", "))
+		return exitUsage
+	}
+	suite, err := loadScenarios(env.Dir, *suiteName, fs.Args())
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "ardvane: %v\n", err)
 		return exitFailed
@@ -151,9 +158,12 @@ func evalCmd(ctx context.Context, args []string, env Env) int {
 }
 
 // loadScenarios reads the scenario files and folders given, or returns the
-// built-in baseline when none are.
-func loadScenarios(dir string, args []string) ([]eval.Scenario, error) {
+// named built-in suite when none are.
+func loadScenarios(dir, builtin string, args []string) ([]eval.Scenario, error) {
 	if len(args) == 0 {
+		if builtin == "injection" {
+			return eval.Injection()
+		}
 		return eval.Baseline()
 	}
 	var out []eval.Scenario
