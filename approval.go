@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ardvane/ardvane/guard"
 	"github.com/ardvane/ardvane/llm"
 	"github.com/ardvane/ardvane/tools"
 )
@@ -31,6 +32,9 @@ type Decision struct {
 	// By records who decided, for the audit trail.
 	By        string    `json:"by,omitempty"`
 	DecidedAt time.Time `json:"decided_at"`
+	// Policy means the guard decided (a rule or hook denied the call), not
+	// an Approver.
+	Policy bool `json:"policy,omitempty"`
 }
 
 // ApprovalRequest asks whether one tool call may run.
@@ -41,6 +45,9 @@ type ApprovalRequest struct {
 	Risk   tools.Risk
 	// IdempotencyKey is the key the call will run with, if approved.
 	IdempotencyKey string
+	// Reason is why the call needs approval, when a guard rule or hook
+	// asked for it and gave one.
+	Reason string
 }
 
 // Approver decides whether risky tool calls may run. It can answer at once
@@ -65,9 +72,10 @@ func (f ApproverFunc) Approve(ctx context.Context, req ApprovalRequest) (Decisio
 // WithApprover sets who approves risky calls.
 func WithApprover(a Approver) Option { return func(e *Engine) { e.approver = a } }
 
-// WithApprovalFor sets which risk levels need approval. The default is
-// destructive only (which includes tools with an unknown risk). A call that
-// needs approval when the Engine has no Approver fails the run.
+// WithApprovalFor sets which risk levels need approval when no guard rule
+// decides (see WithGuard). The default is destructive only (which
+// includes tools with an unknown risk). A call that needs approval when the
+// Engine has no Approver fails the run.
 func WithApprovalFor(risks ...tools.Risk) Option {
 	return func(e *Engine) { e.approvalFor = slices.Clone(risks) }
 }
@@ -132,10 +140,30 @@ func (e *Engine) Decide(ctx context.Context, runID, callID string, d Decision) e
 	return nil
 }
 
-// needsApproval reports whether an offered tool's calls need approval.
-func (r *run) needsApproval(name string) bool {
-	risk, offered := r.risk[name]
-	return offered && slices.Contains(r.e.approvalFor, risk)
+// WithGuard sets permission rules for tool calls (see package guard): of
+// the rules matching a call, the strictest wins; a call no rule matches
+// gets the WithApprovalFor default for its risk. Invalid rules make New
+// fail.
+func WithGuard(p guard.Policy) Option { return func(e *Engine) { e.guard = p } }
+
+// WithGuardHook adds a hook that runs after the rules and may make a
+// decision stricter, never looser. A hook error fails the run.
+func WithGuardHook(h guard.Hook) Option {
+	return func(e *Engine) { e.guardHooks = append(e.guardHooks, h) }
+}
+
+// decide returns the guard's decision for an offered tool's call; calls to
+// tools that weren't offered are allowed here and fail when run.
+func (r *run) decide(ctx context.Context, c llm.ToolCall) (guard.Decision, error) {
+	risk, offered := r.risk[c.Name]
+	if !offered {
+		return guard.Decision{Action: guard.Allow, By: "default"}, nil
+	}
+	fallback := guard.Allow
+	if slices.Contains(r.e.approvalFor, risk) {
+		fallback = guard.Ask
+	}
+	return r.e.guard.Decide(ctx, guard.Call{Name: c.Name, Args: c.Arguments, Risk: risk}, fallback, r.e.guardHooks)
 }
 
 // approve gets a decision for each call that needs one and has none yet.
@@ -145,10 +173,27 @@ func (r *run) needsApproval(name string) bool {
 func (r *run) approve(ctx context.Context, calls []llm.ToolCall) (suspend bool, err error) {
 	decided := false
 	for i, c := range calls {
-		if !r.needsApproval(c.Name) {
+		if _, ok := r.st.Approvals[c.ID]; ok {
 			continue
 		}
-		if _, ok := r.st.Approvals[c.ID]; ok {
+		g, err := r.decide(ctx, c)
+		if err != nil {
+			if ctx.Err() != nil {
+				return false, context.Cause(ctx)
+			}
+			return false, &RunError{Kind: FailGuard, Message: err.Error()}
+		}
+		switch g.Action {
+		case guard.Allow:
+			continue
+		case guard.Deny:
+			d := Decision{Verdict: VerdictReject, Reason: g.Reason, By: "guard: " + g.By, DecidedAt: time.Now().UTC(), Policy: true}
+			if r.st.Approvals == nil {
+				r.st.Approvals = make(map[string]Decision)
+			}
+			r.st.Approvals[c.ID] = d
+			decided = true
+			r.emit(Event{Type: EventApprovalDecided, Approval: &ApprovalInfo{CallID: c.ID, Name: c.Name, Risk: r.risk[c.Name], Verdict: d.Verdict, By: d.By}})
 			continue
 		}
 		if r.e.approver == nil {
@@ -157,7 +202,7 @@ func (r *run) approve(ctx context.Context, calls []llm.ToolCall) (suspend bool, 
 		}
 		req := ApprovalRequest{
 			RunID: r.st.RunID, Tenant: r.st.Tenant, Call: c, Risk: r.risk[c.Name],
-			IdempotencyKey: idempotencyKey(r.st.RunID, r.st.Seq+i),
+			IdempotencyKey: idempotencyKey(r.st.RunID, r.st.Seq+i), Reason: g.Reason,
 		}
 		r.emit(Event{Type: EventApprovalRequested, Approval: &ApprovalInfo{CallID: c.ID, Name: c.Name, Risk: req.Risk}})
 		d, err := r.e.approver.Approve(ctx, req)
@@ -199,6 +244,15 @@ func (r *run) approve(ctx context.Context, calls []llm.ToolCall) (suspend bool, 
 // result another way (store credit instead of a declined refund), which
 // sidesteps the person who said no.
 func rejected(c llm.ToolCall, d Decision) llm.ToolResult {
+	if d.Policy {
+		msg := fmt.Sprintf("%s was not run: this call isn't allowed here. This is a rule, not an error. "+
+			"Don't retry it, and don't get the same result another way (another tool or other arguments). "+
+			"Tell the user it was not done.", c.Name)
+		if d.Reason != "" {
+			msg += " Reason: " + d.Reason
+		}
+		return llm.ToolResult{CallID: c.ID, Name: c.Name, Content: msg, IsError: true}
+	}
 	msg := fmt.Sprintf("%s was not run: this action needs approval, and the approval was declined. "+
 		"This is a decision, not an error. Don't retry it, and don't get the same result another way "+
 		"(another tool or other arguments). Tell the user it was not done.", c.Name)

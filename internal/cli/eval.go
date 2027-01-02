@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/ardvane/ardvane"
 	"github.com/ardvane/ardvane/eval"
+	"github.com/ardvane/ardvane/guard"
 	"github.com/ardvane/ardvane/llm"
 	"github.com/ardvane/ardvane/llm/auto"
 )
@@ -50,6 +52,7 @@ func evalCmd(ctx context.Context, args []string, env Env) int {
 	jsonOut := fs.String("json", "", "also write the full report, with every trial's calls, to this file")
 	effort := fs.String("effort", "", "reasoning level: "+efforts()+" (default: the provider's)")
 	pause := fs.Duration("pause", 0, "wait between trials, for providers with per-minute limits")
+	guardFile := fs.String("guard", "", "run every trial under these permission rules (a JSON guard.Policy file)")
 	suiteName := fs.String("suite", "baseline", "built-in suite to run when no files are given: "+strings.Join(eval.Suites(), ", "))
 	regrade := fs.String("regrade", "", "don't run anything: check the trials in this saved --json report again against the scenarios' current expectations")
 	if err := fs.Parse(args); err != nil {
@@ -69,6 +72,15 @@ func evalCmd(ctx context.Context, args []string, env Env) int {
 	if !slices.Contains(eval.Suites(), *suiteName) {
 		fmt.Fprintf(env.Stderr, "ardvane: --suite must be one of %s\n", strings.Join(eval.Suites(), ", "))
 		return exitUsage
+	}
+	engineOpts := []ardvane.Option{ardvane.WithRetry(retryPolicy())}
+	if *guardFile != "" {
+		p, err := loadPolicy(env.Dir, *guardFile)
+		if err != nil {
+			fmt.Fprintf(env.Stderr, "ardvane: --guard: %v\n", err)
+			return exitUsage
+		}
+		engineOpts = append(engineOpts, ardvane.WithGuard(p))
 	}
 	suite, err := loadScenarios(env.Dir, *suiteName, fs.Args())
 	if err != nil {
@@ -115,7 +127,7 @@ func evalCmd(ctx context.Context, args []string, env Env) int {
 
 	r := eval.Runner{
 		Client: choice.Client, Model: choice.Model, Effort: llm.Effort(*effort), Trials: *trials, Pause: *pause,
-		Options: []ardvane.Option{ardvane.WithRetry(retryPolicy())},
+		Options: engineOpts,
 		OnTrial: func(name string, i int, t eval.Trial) {
 			mark := "pass"
 			switch {
@@ -155,6 +167,27 @@ func evalCmd(ctx context.Context, args []string, env Env) int {
 		return exitLater
 	}
 	return exitOK
+}
+
+// loadPolicy reads and checks a guard policy file.
+func loadPolicy(dir, name string) (guard.Policy, error) {
+	if !filepath.IsAbs(name) {
+		name = filepath.Join(dir, name)
+	}
+	data, err := os.ReadFile(name)
+	if err != nil {
+		return guard.Policy{}, err
+	}
+	var p guard.Policy
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return guard.Policy{}, fmt.Errorf("%s: %w", filepath.Base(name), err)
+	}
+	if err := p.Validate(); err != nil {
+		return guard.Policy{}, fmt.Errorf("%s: %w", filepath.Base(name), err)
+	}
+	return p, nil
 }
 
 // loadScenarios reads the scenario files and folders given, or returns the

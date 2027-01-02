@@ -23,6 +23,7 @@ One file per decision: `NNNN-short-title.md`, numbered in order, never renumbere
 | [0017](0017-cascade.md) | A cascade that escalates on checks it can verify, never on the model's confidence | Accepted |
 | [0018](0018-image-and-pdf-inputs.md) | Images and PDFs as one media part, refused up front where the provider can't take them | Accepted |
 | [0019](0019-injection-evals.md) | An injection eval suite, measured before any defence is built | Accepted |
+| [0020](0020-guard-rules.md) | Permission rules where the strictest match wins, and hooks that can only tighten | Accepted |
 
 ## Template
 

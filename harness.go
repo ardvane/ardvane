@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ardvane/ardvane/guard"
 	"github.com/ardvane/ardvane/llm"
 	"github.com/ardvane/ardvane/tools"
 )
@@ -64,6 +65,8 @@ type Engine struct {
 	interceptors []tools.Interceptor
 	approver     Approver
 	approvalFor  []tools.Risk
+	guard        guard.Policy
+	guardHooks   []guard.Hook
 	budget       Budget
 	stuck        StuckPolicy
 	validator    Validator
@@ -166,6 +169,14 @@ func New(client llm.Client, store Store, opts ...Option) (*Engine, error) {
 	}
 	if e.maxFixes < 0 {
 		return nil, errors.New("ardvane: WithMaxFixes must not be negative")
+	}
+	if err := e.guard.Validate(); err != nil {
+		return nil, fmt.Errorf("ardvane: WithGuard: %w", err)
+	}
+	for _, h := range e.guardHooks {
+		if h.Name == "" || h.Check == nil {
+			return nil, errors.New("ardvane: WithGuardHook needs a name and a Check function")
+		}
 	}
 	return e, nil
 }
